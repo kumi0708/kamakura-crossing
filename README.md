@@ -2,6 +2,8 @@
 
 日本語 | [English](README.en.md)
 
+**[ブラウザで体験する](https://kumi0708.github.io/kamakura-crossing/)**
+
 ![坂の途中から踏切と海を望む](docs/media/hero.jpg)
 
 坂の先に踏切があって、その向こうはもう海。湘南・日坂(にっさか)の地形を土台にした、歩けるリアルタイム3D作品です。

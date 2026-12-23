@@ -2,6 +2,8 @@
 
 [日本語](README.md) | English
 
+**[Try it in your browser](https://kumi0708.github.io/kamakura-crossing/)**
+
 ![Looking down the slope to the crossing and the sea](docs/media/hero.jpg)
 
 A railway crossing sits at the foot of a slope, and right behind it is the sea. This is a walkable real-time 3D piece built on the terrain of Nissaka, a slope on the Shonan coast of Japan.
