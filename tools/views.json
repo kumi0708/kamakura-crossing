@@ -1,0 +1,473 @@
+{
+ "hill": {
+  "t": 7,
+  "eval": "__app.director.setMode('fixed',{cut:true});"
+ },
+ "rail": {
+  "pos": [
+   -3,
+   4.5,
+   -22
+  ],
+  "look": [
+   -9,
+   2.5,
+   -9
+  ],
+  "fov": 60
+ },
+ "park": {
+  "pos": [
+   4,
+   16,
+   -24
+  ],
+  "look": [
+   -16,
+   1,
+   -14
+  ],
+  "fov": 65
+ },
+ "eastwall": {
+  "pos": [
+   -3.5,
+   2.6,
+   -14
+  ],
+  "look": [
+   6,
+   2,
+   -6
+  ],
+  "fov": 60
+ },
+ "crossing": {
+  "pos": [
+   0.5,
+   1.75,
+   -11
+  ],
+  "look": [
+   1.5,
+   1.2,
+   8
+  ],
+  "fov": 52
+ },
+ "sea": {
+  "pos": [
+   -3,
+   1.7,
+   14.5
+  ],
+  "look": [
+   -20,
+   -3,
+   80
+  ],
+  "fov": 55
+ },
+ "beach": {
+  "pos": [
+   18,
+   -6.5,
+   47
+  ],
+  "look": [
+   -40,
+   -9,
+   75
+  ],
+  "fov": 55
+ },
+ "surf": {
+  "pos": [
+   -5,
+   -1,
+   30
+  ],
+  "look": [
+   -30,
+   -10,
+   62
+  ],
+  "fov": 60
+ },
+ "west134": {
+  "pos": [
+   14,
+   2.0,
+   15.5
+  ],
+  "look": [
+   -60,
+   1,
+   14
+  ],
+  "fov": 50
+ },
+ "aerial": {
+  "pos": [
+   42,
+   38,
+   52
+  ],
+  "look": [
+   -8,
+   2,
+   -20
+  ],
+  "fov": 52
+ },
+ "horizon": {
+  "pos": [
+   -3,
+   2.2,
+   16
+  ],
+  "look": [
+   -300,
+   -20,
+   900
+  ],
+  "fov": 24
+ },
+ "uphill": {
+  "pos": [
+   1.8,
+   1.75,
+   -7
+  ],
+  "look": [
+   -10,
+   8,
+   -50
+  ],
+  "fov": 50
+ },
+ "island": {
+  "pos": [
+   -20,
+   3,
+   17
+  ],
+  "look": [
+   -900,
+   10,
+   420
+  ],
+  "fov": 26
+ },
+ "down": {
+  "pos": [
+   0,
+   60,
+   0
+  ],
+  "look": [
+   -4,
+   0,
+   -6
+  ],
+  "fov": 60
+ },
+ "pass": {
+  "t": 39.2,
+  "eval": "__app.director.setMode('fixed',{cut:true});"
+ },
+ "passnear": {
+  "t": 39.6,
+  "pos": [
+   -2.2,
+   1.65,
+   -9.5
+  ],
+  "look": [
+   1.2,
+   1.6,
+   4
+  ],
+  "fov": 55
+ },
+ "trainside": {
+  "t": 37.6,
+  "pos": [
+   16,
+   1.7,
+   6.2
+  ],
+  "look": [
+   30,
+   1.9,
+   0
+  ],
+  "fov": 45
+ },
+ "stationview": {
+  "t": 70,
+  "pos": [
+   -120,
+   2.8,
+   13
+  ],
+  "look": [
+   -148,
+   1.6,
+   11
+  ],
+  "fov": 50
+ },
+ "seaA": {
+  "t": 60,
+  "rate": 1,
+  "pos": [
+   -3,
+   4,
+   17
+  ],
+  "look": [
+   -60,
+   -9,
+   140
+  ],
+  "fov": 30
+ },
+ "seaB": {
+  "eval": "__app.clock.playing=false;",
+  "wait": 900
+ },
+ "h1": {
+  "t": 39.4,
+  "eval": "",
+  "pos": [
+   -7.3,
+   5.75,
+   -40
+  ],
+  "look": [
+   1.6,
+   1.7,
+   0
+  ],
+  "fov": 36
+ },
+ "h2": {
+  "t": 39.4,
+  "pos": [
+   -5.6,
+   4.95,
+   -33
+  ],
+  "look": [
+   1.2,
+   1.9,
+   0
+  ],
+  "fov": 40
+ },
+ "h3": {
+  "t": 7,
+  "pos": [
+   -7.3,
+   5.75,
+   -40
+  ],
+  "look": [
+   1.6,
+   1.7,
+   0
+  ],
+  "fov": 36
+ },
+ "h4": {
+  "t": 7,
+  "pos": [
+   -5.6,
+   4.95,
+   -33
+  ],
+  "look": [
+   1.2,
+   1.9,
+   0
+  ],
+  "fov": 40
+ },
+ "h5": {
+  "t": 39.4,
+  "pos": [
+   -3.3,
+   3.45,
+   -25
+  ],
+  "look": [
+   1.1,
+   2.2,
+   0
+  ],
+  "fov": 46
+ },
+ "h6": {
+  "t": 39.4,
+  "pos": [
+   -4.6,
+   4.05,
+   -29.5
+  ],
+  "look": [
+   1.1,
+   2.1,
+   0
+  ],
+  "fov": 42
+ },
+ "tod_morning": {
+  "t": 39.4,
+  "eval": "__app.setHour(6.9);__app.sky.prime(__app.tod);__app.gi.primeEnv();__app.gi.primeProbes();",
+  "pos": [
+   -5.6,
+   4.95,
+   -33
+  ],
+  "look": [
+   1.2,
+   1.9,
+   0
+  ],
+  "fov": 40,
+  "wait": 900
+ },
+ "tod_golden": {
+  "t": 8,
+  "eval": "__app.setHour(17.55);__app.sky.prime(__app.tod);__app.gi.primeEnv();__app.gi.primeProbes();",
+  "pos": [
+   -5.6,
+   4.95,
+   -33
+  ],
+  "look": [
+   1.2,
+   1.9,
+   0
+  ],
+  "fov": 40,
+  "wait": 900
+ },
+ "tod_sunset": {
+  "t": 39.4,
+  "eval": "__app.setHour(18.62);__app.sky.prime(__app.tod);__app.gi.primeEnv();__app.gi.primeProbes();",
+  "pos": [
+   -5.6,
+   4.95,
+   -33
+  ],
+  "look": [
+   1.2,
+   1.9,
+   0
+  ],
+  "fov": 40,
+  "wait": 900
+ },
+ "tod_blue": {
+  "t": 39.4,
+  "eval": "__app.setHour(19.62);__app.sky.prime(__app.tod);__app.gi.primeEnv();__app.gi.primeProbes();",
+  "pos": [
+   -5.6,
+   4.95,
+   -33
+  ],
+  "look": [
+   1.2,
+   1.9,
+   0
+  ],
+  "fov": 40,
+  "wait": 900
+ },
+ "tod_night": {
+  "t": 39.4,
+  "eval": "__app.setHour(22.5);__app.sky.prime(__app.tod);__app.gi.primeEnv();__app.gi.primeProbes();",
+  "pos": [
+   -5.6,
+   4.95,
+   -33
+  ],
+  "look": [
+   1.2,
+   1.9,
+   0
+  ],
+  "fov": 40,
+  "wait": 900
+ },
+ "cut00": {
+  "t": 6.1,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ },
+ "cut01": {
+  "t": 15.4,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ },
+ "cut02": {
+  "t": 24.0,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ },
+ "cut03": {
+  "t": 32.7,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ },
+ "cut04": {
+  "t": 42.3,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ },
+ "cut05": {
+  "t": 53.1,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ },
+ "cut06": {
+  "t": 66.8,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ },
+ "cut07": {
+  "t": 86.1,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ },
+ "cut08": {
+  "t": 108.1,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ },
+ "cut09": {
+  "t": 130.1,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ },
+ "cut10": {
+  "t": 149.9,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ },
+ "cut11": {
+  "t": 165.7,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ },
+ "cut12": {
+  "t": 179.7,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ },
+ "cut13": {
+  "t": 190.7,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ },
+ "cut14": {
+  "t": 203.1,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ },
+ "cut15": {
+  "t": 218.8,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ },
+ "cut16": {
+  "t": 233.7,
+  "eval": "__app.director.setMode('cinema',{cut:true});"
+ }
+}
