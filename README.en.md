@@ -65,16 +65,16 @@ The output uses relative paths, so it works under a sub-path as is.
 
 Measured on an Apple M2 (16 GB) in Chromium with a 1920×1080 window at device pixel ratio 2. Values are the median milliseconds per frame when rendering back to back; 16.7 ms or less corresponds to 60 fps.
 
-| Quality | Internal resolution | Slope | Train passing | Seaside | Aerial |
+| Quality | Output resolution (3D scale) | Slope | Train passing | Seaside | Aerial |
 |---|---|---|---|---|---|
-| High | 2422×1362 | 16.4 | 15.6 | 13.7 | 20.1 |
-| Medium | 1932×1087 | 11.2 | 10.7 | 9.5 | 13.6 |
-| Medium (WebGL 2) | 1932×1087 | 13.2 | 12.6 | 10.6 | 15.9 |
-| Low | 1520×855 | 6.3 | 6.3 | 5.3 | 8.0 |
+| High | 2860×1609 (56%) | 18.0 | 16.5 | 13.6 | 20.1 |
+| Medium | 2231×1255 (60%) | 12.1 | 12.0 | 9.7 | 14.3 |
+| Medium (WebGL 2) | 2231×1255 (60%) | 14.7 | 14.2 | 11.5 | 17.6 |
+| Low | 1633×919 (67%) | 7.3 | 7.2 | 5.6 | 8.4 |
 
 - Below 50 fps, the internal resolution drops automatically
 - Ultra is meant for still images. It does not reach 60 fps on an M2
-- The first launch takes about 12–13 seconds (High). Later launches are shorter because the browser caches the shaders
+- The first launch takes about 15 seconds (High). Later launches are shorter because the browser caches the shaders
 - To measure again, start the dev server and run `node tools/bench.mjs --q High --dpr 2`
 
 ## How it works
@@ -114,9 +114,9 @@ flowchart TD
   C["Cloud ray marching<br/>spread over dozens of frames"] --> S
   A["Atmospheric scattering tables"] --> S
   P["Light probe grid and environment cube"] --> S
-  SH["Cascaded shadows"] --> S
-  S["Main pass (HDR)<br/>colour, normal, velocity"] --> AO["GTAO"] --> CS["Contact shadows"] --> R["SSR (Ultra only)"] --> T["TRAA"]
-  T --> D["Depth of field (photo mode)"] --> B["Bloom"] --> E["Auto exposure"] --> L["Lens distortion, chromatic aberration"] --> F["ACES, vignette, grain"]
+  SH["Cascaded shadows<br/>3 cascades, variable penumbra"] --> S
+  S["Main pass (HDR)<br/>colour, normal, velocity"] --> AO["GTAO"] --> CS["Contact shadows"] --> R["SSR (Ultra only)"] --> T["TAAU<br/>low resolution to output resolution"]
+  T --> D["Depth of field (photo mode)"] --> B["Bloom"] --> E["Auto exposure"] --> K["Sharpening, local exposure"] --> L["Lens distortion, chromatic aberration"] --> F["Tone curve, vignette, grain"]
 ```
 
 ### Highlights
@@ -125,9 +125,12 @@ flowchart TD
 - **Sky** Its colour comes from Rayleigh and Mie scattering and ozone absorption. Clouds, sea reflections, haze and ambient light read the same table, so colours do not split at the horizon
 - **Bounce light** A light probe grid around the slope and crossing is baked with one bounce, so sunlit asphalt lights the retaining walls. When the time of day moves, it is rebaked a few frames at a time
 - **Terrain** The land used by roads and track is a distance function. The ground is cut at its edge and a retaining wall rises there, so walls follow the roads if you move them
-- **Materials** Asphalt, concrete, masonry and rust are generated on the GPU at launch. There are no image files
+- **Materials** Asphalt, concrete, masonry and rust are generated on the GPU at launch. There are no image files. Each pixel picks one of two differently rotated layers, which hides the repeating pattern. Patches, cracks, roadside sand, and the mud splash and moss at the foot of walls follow the ground height and the distance to its edge
+- **Rock face** Strata and fracture noise carve the actual mesh. Darkness in the hollows and grass on the ledges follow that shape
+- **Shadows** The distance to the occluder is searched, so nearby shadows are sharp and distant ones soft (a fixed softness on WebGL 2). Fine contact shadows are added in screen space
+- **Resolution** The 3D scene is drawn at about 60% of the output resolution and rebuilt to full resolution from past frames. When the time or view jumps, past frames are discarded
 - **Sound** Waves, warning bells, train, cars, birds and footsteps are synthesised with Web Audio and placed in space with HRTF. There are no recordings
-- **Launch** All shader builds are issued in parallel before real rendering starts. Built one by one, they took more than 50 seconds even on an M2
+- **Launch** All shader builds are issued in parallel before real rendering starts. The same approach on WebGL 2 cut the first launch from about 54 to 27 seconds. Built one by one, they took more than 50 seconds even on an M2
 
 ### Relation to the real place
 

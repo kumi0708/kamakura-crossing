@@ -24,5 +24,5 @@ if (kind === 'stills') {
 } else if (kind === 'times') {
   for (const [k, hour, cycle] of [['morning', 6.9, 24], ['noon', 13.4, 24], ['golden', 17.55, 39], ['sunset', 18.62, 24], ['blue', 19.62, 39], ['night', 22.5, 39]]) await shoot(k, { cycle, hour, view: HILL, n: 30 });
 } else if (kind === 'pass') { for (let i = 0; i < 80; i++) await shoot('p' + String(i).padStart(3, '0'), { cycle: +arg('from', 30) + i * +arg('step', 0.2), view: HILL, n: i ? 5 : 20 }); }
-else { for (let i = 0; i < 48; i++) await shoot('d' + String(i).padStart(3, '0'), { cycle: 6, hour: 5.6 + (i / 47) * 15.6, view: HILL, n: i ? 6 : 20 }); }
+else { for (let i = 0; i < 48; i++) await shoot('d' + String(i).padStart(3, '0'), { cycle: 6, hour: 5.6 + (i / 47) * 15.6, view: HILL, n: i ? 14 : 20 }); }
 await browser.close();

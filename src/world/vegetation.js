@@ -8,8 +8,8 @@
  * ・揺れは頂点シェーダーのみ。U.time / U.wind / U.windPower の純粋関数なので、停止や逆再生でも同じ形へ戻る
  * ・逆光では葉裏が透ける (U.lightDir / U.lightColor による簡易透過)
  */
-import { DataTexture, RGBAFormat, UnsignedByteType, SRGBColorSpace, LinearFilter, LinearMipmapLinearFilter, BufferGeometry, Float32BufferAttribute, InstancedBufferAttribute, InstancedMesh, Group, MeshPhysicalNodeMaterial, MeshBasicNodeMaterial, DoubleSide, Matrix4, Quaternion, Vector3 } from 'three/webgpu';
-import { attribute, texture, vec2, vec3, vec4, float, sin, mix, max, dot, pow, clamp, normalize, log2, dFdx, dFdy, positionLocal, positionPrevious, positionWorld, cameraPosition, cameraViewMatrix, normalLocal, varying, Fn } from 'three/tsl';
+import { DataTexture, RGBAFormat, RGFormat, UnsignedByteType, SRGBColorSpace, LinearFilter, LinearMipmapLinearFilter, BufferGeometry, Float32BufferAttribute, InstancedBufferAttribute, InstancedMesh, Group, MeshPhysicalNodeMaterial, MeshBasicNodeMaterial, DoubleSide, Matrix4, Quaternion, Vector3 } from 'three/webgpu';
+import { attribute, texture, vec2, vec3, vec4, float, sin, mix, max, dot, pow, clamp, normalize, log2, sign, dFdx, dFdy, positionLocal, positionPrevious, positionWorld, cameraPosition, cameraViewMatrix, normalLocal, varying, Fn } from 'three/tsl';
 import { PARK, groundY, terraceY, corridorSD, roadX, railZ, seawallZ, beachY, STAIRS, VIEWPOINTS } from './layout.js';
 import { Kit, rng, lin, mul, add, sub, nrm, crs, lerp3, blend, PLOTS, buildingSD, traceEdge, eastEdgeX, westEdgeX } from './buildings.js';
 
@@ -20,16 +20,19 @@ const GRID = 4;
 const C = { broad: 0, broadNew: 1, small: 2, ivy: 3, frond: 4, pine: 6, grass: 7, wild: 8, beach: 9, agapanthus: 10, hydrangea: 11, conifer: 12, fan: 13, sasa: 14, kudzu: 15 };
 
 function drawLeaves(size) {
-  const S = size / GRID, cv = [0, 1].map(() => { const c = document.createElement('canvas'); c.width = c.height = size; return c; }), out = [];
+  const S = size / GRID, cv = [0, 1, 2].map(() => { const c = document.createElement('canvas'); c.width = c.height = size; return c; }), out = [];
   // 色とアルファを同じ乱数列で 2 回描く。色側の余白は葉の平均色で埋め、ミップでの黒縁を防ぐ
-  for (const alpha of [false, true]) {
-    const c = cv[alpha ? 1 : 0].getContext('2d', { willReadFrequently: true }); c.fillStyle = alpha ? '#000' : '#4c6a30'; c.fillRect(0, 0, size, size);
-    const hsl = (h, s, l) => (alpha ? '#fff' : `hsl(${h} ${s}% ${l}%)`), k = S / 512;
-    const cell = (n, bg, seed, fn, w = 1) => { c.save(); c.beginPath(); c.rect((n % GRID) * S, Math.floor(n / GRID) * S, S * w, S); c.clip(); c.translate((n % GRID) * S, Math.floor(n / GRID) * S); c.scale(k, k); if (!alpha) { c.fillStyle = bg; c.fillRect(0, 0, 512 * w, 512); } fn(rng(seed)); c.restore(); };
+  for (const pass of [0, 1, 2]) {
+    const alpha = pass === 1, tilt = pass === 2; // 2 = 葉ごとの向き (赤 = 横, 緑 = 縦の傾き)
+    const c = cv[pass].getContext('2d', { willReadFrequently: true }); c.fillStyle = alpha ? '#000' : tilt ? '#808000' : '#4c6a30'; c.fillRect(0, 0, size, size);
+    const hsl = (h, s, l) => (alpha ? '#fff' : tilt ? '#808000' : `hsl(${h} ${s}% ${l}%)`), k = S / 512;
+    const cell = (n, bg, seed, fn, w = 1) => { c.save(); c.beginPath(); c.rect((n % GRID) * S, Math.floor(n / GRID) * S, S * w, S); c.clip(); c.translate((n % GRID) * S, Math.floor(n / GRID) * S); c.scale(k, k); if (!alpha) { c.fillStyle = tilt ? '#808000' : bg; c.fillRect(0, 0, 512 * w, 512); } fn(rng(seed)); c.restore(); };
     /** 1 枚の葉: 付け根 (x,y) から角度 a へ。中央脈と左右の明暗を付ける */
     const leaf = (x, y, a, l, w, h, s, b, tip = 0.62) => {
-      c.save(); c.translate(x, y); c.rotate(a); const half = (sg, col) => { c.fillStyle = col; c.beginPath(); c.moveTo(0, 0); c.bezierCurveTo(l * 0.18, sg * w * 0.75, l * tip, sg * w * 0.72, l, 0); c.lineTo(0, 0); c.fill(); };
-      half(1, hsl(h, s, b * 0.84)); half(-1, hsl(h, s, b * 1.1)); if (!alpha) { c.strokeStyle = `hsl(${h - 6} ${s * 0.8}% ${Math.min(80, b * 1.5)}%)`; c.lineWidth = Math.max(1, w * 0.07); c.beginPath(); c.moveTo(0, 0); c.lineTo(l * 0.93, 0); c.stroke(); } c.restore();
+      c.save(); c.translate(x, y); c.rotate(a); const wild = Math.sin(x * 12.9 + y * 78.2 + a * 3.1) * 43758.5, wa = (wild - Math.floor(wild)) * 6.2832; // 葉面は中央脈で折れ、1 枚ごとに勝手な方を向く
+      const facing = (sg) => { const f = 0.42, t = 0.40, X = -Math.sin(a) * sg * f + Math.cos(wa) * t, Y = Math.cos(a) * sg * f + Math.sin(wa) * t; return `rgb(${Math.round(128 + X * 127)} ${Math.round(128 - Y * 127)} 0)`; };
+      const half = (sg, col) => { c.fillStyle = tilt ? facing(sg) : col; c.beginPath(); c.moveTo(0, 0); c.bezierCurveTo(l * 0.18, sg * w * 0.75, l * tip, sg * w * 0.72, l, 0); c.lineTo(0, 0); c.fill(); };
+      half(1, hsl(h, s, b * 0.84)); half(-1, hsl(h, s, b * 1.1)); if (!pass) { c.strokeStyle = `hsl(${h - 6} ${s * 0.8}% ${Math.min(80, b * 1.5)}%)`; c.lineWidth = Math.max(1, w * 0.07); c.beginPath(); c.moveTo(0, 0); c.lineTo(l * 0.93, 0); c.stroke(); } c.restore();
     };
     const stem = (pts, w, h, s, b) => { c.strokeStyle = hsl(h, s, b); c.lineWidth = w; c.lineCap = 'round'; c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke(); };
     /** 小枝を放射状に出し、その先に葉を互生させる */
@@ -55,9 +58,9 @@ function drawLeaves(size) {
       for (const layer of [0, 1]) for (let i = 0; i < 70; i++) { const u = i / 69, x = 40 + u * 880, L = 246 * Math.pow(Math.sin(Math.PI * (0.10 + u * 0.80)), 0.6) * r.range(0.86, 1.04), b = (layer ? 27 : 18) * r.range(0.84, 1.16), a = 1.12 - u * 0.62; for (const s of [-1, 1]) leaf(x + r.range(-3, 3), 256 + s * 4, s * (a + r.range(-0.07, 0.07)), L, 8.5, 92 + r.range(-10, 8) + (r.chance(0.05) ? -32 : 0), 32, b, 0.4); } stem([[0, 256], [980, 256]], 11, 62, 34, 42);
     }, 2);
     cell(C.pine, '#3c5528', 16, (r) => { for (let layer = 0; layer < 3; layer++) for (let t = 0; t < 26; t++) { const a = r() * 6.2832, d = Math.sqrt(r()) * 170, x = 256 + Math.cos(a) * d, y = 256 + Math.sin(a) * d; for (let i = 0; i < 30; i++) { const q = r() * 6.2832, l = r.range(44, 76); stem([[x, y], [x + Math.cos(q) * l, y + Math.sin(q) * l]], 2.8, 96 + r.range(-12, 10), 34, (17 + layer * 8) * r.range(0.8, 1.2)); } } });
-    const blades = (r, n, hw, hue, sat, light, wid, dry) => { for (let i = 0; i < n; i++) { const x = r.range(150, 362) , lean = r.range(-hw, hw), h = r.range(210, 492), b = light * (0.6 + 0.6 * (i / n)) * r.range(0.85, 1.15), w = wid * r.range(0.7, 1.2), hh = r.chance(dry) ? 48 : hue + r.range(-9, 9), mx = x + lean * 0.35, my = 512 - h * 0.62, tx = x + lean, ty = 512 - h; c.fillStyle = hsl(hh, sat, b); c.beginPath(); c.moveTo(x - w, 512); c.quadraticCurveTo(mx - w * 0.9, my, tx, ty); c.quadraticCurveTo(mx + w * 0.9, my, x + w, 512); c.fill(); } };
-    cell(C.grass, '#55652f', 17, (r) => blades(r, 74, 190, 82, 34, 29, 6.2, 0.14));
-    cell(C.wild, '#4d632c', 18, (r) => { blades(r, 40, 200, 86, 34, 27, 8.6, 0.08); for (let i = 0; i < 15; i++) { const x = r.range(150, 360), l = r.range(-120, 120), h = r.range(300, 480); stem([[x, 512], [x + l * 0.5, 512 - h * 0.6], [x + l, 512 - h]], 3, 80, 34, 34); const cx = x + l, cy = 512 - h, f = r.pick([[52, 86, 56], [0, 0, 88], [330, 55, 70]]); for (let j = 0; j < 9; j++) { c.save(); c.translate(cx, cy); c.rotate(j * 0.698); c.fillStyle = hsl(...f); c.beginPath(); c.ellipse(10, 0, 10, 4, 0, 0, 7); c.fill(); c.restore(); } c.fillStyle = hsl(44, 85, 46); c.beginPath(); c.arc(cx, cy, 5.5, 0, 7); c.fill(); } });
+    const blades = (r, n, hw, hue, sat, light, wid, dry) => { for (let i = 0; i < n; i++) { const x = r.range(56, 456), lean = r.range(-hw, hw) * 0.5 + (x - 256) * 0.24, h = r.range(190, 500) * (1 - 0.22 * Math.pow(Math.abs(x - 256) / 200, 1.6)), b = light * (0.6 + 0.6 * (i / n)) * r.range(0.85, 1.15), w = wid * r.range(0.7, 1.2), hh = r.chance(dry) ? 48 : hue + r.range(-9, 9), mx = x + lean * 0.35, my = 512 - h * 0.62, tx = x + lean, ty = 512 - h; c.fillStyle = hsl(hh, sat, b); c.beginPath(); c.moveTo(x - w, 512); c.quadraticCurveTo(mx - w * 0.9, my, tx, ty); c.quadraticCurveTo(mx + w * 0.9, my, x + w, 512); c.fill(); } };
+    cell(C.grass, '#55652f', 17, (r) => blades(r, 150, 190, 80, 34, 29, 5.0, 0.16));
+    cell(C.wild, '#4d632c', 18, (r) => { blades(r, 84, 200, 84, 34, 27, 6.4, 0.10); for (let i = 0; i < 15; i++) { const x = r.range(150, 360), l = r.range(-120, 120), h = r.range(300, 480); stem([[x, 512], [x + l * 0.5, 512 - h * 0.6], [x + l, 512 - h]], 3, 80, 34, 34); const cx = x + l, cy = 512 - h, f = r.pick([[52, 86, 56], [0, 0, 88], [330, 55, 70]]); for (let j = 0; j < 9; j++) { c.save(); c.translate(cx, cy); c.rotate(j * 0.698); c.fillStyle = hsl(...f); c.beginPath(); c.ellipse(10, 0, 10, 4, 0, 0, 7); c.fill(); c.restore(); } c.fillStyle = hsl(44, 85, 46); c.beginPath(); c.arc(cx, cy, 5.5, 0, 7); c.fill(); } });
     cell(C.beach, '#54733a', 19, (r) => { for (let layer = 0; layer < 3; layer++) for (let i = 0; i < 46; i++) { const a = r() * 6.2832, d = Math.sqrt(r()) * 205, x = 256 + Math.cos(a) * d, y = 256 + Math.sin(a) * d, s = r.range(22, 36); for (const q of [-0.55, 0.55]) leaf(x, y, a + q, s * 1.3, s * 0.95, 96 + r.range(-8, 8), 34, (22 + layer * 9) * r.range(0.85, 1.15), 0.72); } for (let i = 0; i < 9; i++) { const a = r() * 6.2832, d = Math.sqrt(r()) * 180, x = 256 + Math.cos(a) * d, y = 256 + Math.sin(a) * d; c.fillStyle = hsl(332, 58, 76); c.beginPath(); c.arc(x, y, 22, 0, 7); c.fill(); c.fillStyle = hsl(335, 40, 90); for (let j = 0; j < 5; j++) { c.save(); c.translate(x, y); c.rotate(j * 1.2566); c.fillRect(0, -1.8, 20, 3.6); c.restore(); } c.fillStyle = hsl(52, 60, 80); c.beginPath(); c.arc(x, y, 5, 0, 7); c.fill(); } });
     cell(C.agapanthus, '#52733a', 20, (r) => { for (let i = 0; i < 34; i++) { const x = r.range(205, 307), l = r.range(-235, 235), h = r.range(120, 250), w = 9, b = r.range(24, 42); c.fillStyle = hsl(92 + r.range(-8, 8), 42, b); c.beginPath(); c.moveTo(x - w, 512); c.quadraticCurveTo(x + l * 0.45 - w, 512 - h * 1.35, x + l, 512 - h * 0.55); c.quadraticCurveTo(x + l * 0.45 + w, 512 - h * 1.1, x + w, 512); c.fill(); } for (let i = 0; i < 5; i++) { const x = 226 + i * 15, tx = 80 + i * 88 + r.range(-14, 14), ty = r.range(66, 150); stem([[x, 512], [(x + tx) / 2 + 4, 300], [tx, ty]], 6, 92, 34, 34); for (let j = 0; j < 46; j++) { const a = r() * 6.2832, d = 10 + Math.sqrt(r()) * 50; leaf(tx + Math.cos(a) * d * 0.55, ty + Math.sin(a) * d * 0.5, a, 26, 9, 236 + r.range(-8, 12), 48, r.range(44, 70), 0.6); } } });
     cell(C.hydrangea, '#4e6e3a', 21, (r) => { cluster(r, { twigs: 9, reach: 196, per: 5, len: 88, wid: 40, hue: 96, sat: 38, light: 31 }); for (let i = 0; i < 6; i++) { const a = i * 1.047 + r.range(-0.2, 0.2), d = i ? r.range(105, 160) : 20, x = 256 + Math.cos(a) * d, y = 256 + Math.sin(a) * d, R = r.range(44, 60), h = r.pick([214, 222, 236, 262]); c.fillStyle = hsl(h, 38, 48); c.beginPath(); c.arc(x, y, R * 0.9, 0, 7); c.fill(); for (let j = 0; j < 60; j++) { const q = r() * 6.2832, e = Math.sqrt(r()) * R, fx = x + Math.cos(q) * e, fy = y + Math.sin(q) * e, b = 74 - (e / R) * 16 - Math.sin(q) * -8; for (let m = 0; m < 4; m++) { c.save(); c.translate(fx, fy); c.rotate(q + m * 1.571); c.fillStyle = hsl(h + r.range(-8, 8), 48, b); c.beginPath(); c.ellipse(5.4, 0, 5.4, 4.4, 0, 0, 7); c.fill(); c.restore(); } } } });
@@ -66,7 +69,9 @@ function drawLeaves(size) {
     out.push(c.getImageData(0, 0, size, size).data);
   }
   const d = new Uint8Array(size * size * 4); for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { const s = (y * size + x) * 4, t = ((size - 1 - y) * size + x) * 4; d[t] = out[0][s]; d[t + 1] = out[0][s + 1]; d[t + 2] = out[0][s + 2]; d[t + 3] = out[1][s]; }
-  const t = new DataTexture(d, size, size, RGBAFormat, UnsignedByteType); t.colorSpace = SRGBColorSpace; t.generateMipmaps = true; t.minFilter = LinearMipmapLinearFilter; t.magFilter = LinearFilter; t.anisotropy = 4; t.needsUpdate = true; return t;
+  const e = new Uint8Array(size * size * 2); for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { const s = (y * size + x) * 4, t = ((size - 1 - y) * size + x) * 2; e[t] = out[2][s]; e[t + 1] = out[2][s + 1]; }
+  const make = (data, format) => { const t = new DataTexture(data, size, size, format, UnsignedByteType); t.generateMipmaps = true; t.minFilter = LinearMipmapLinearFilter; t.magFilter = LinearFilter; t.anisotropy = 4; t.needsUpdate = true; return t; };
+  const map = make(d, RGBAFormat); map.colorSpace = SRGBColorSpace; return { map, tilt: make(e, RGFormat) };
 }
 
 /**
@@ -74,8 +79,8 @@ function drawLeaves(size) {
  * 戻り値の shade は影だけを落とす代理用
  */
 function foliageMaterial(U, size) {
-  const m = new MeshPhysicalNodeMaterial(); m.name = 'veg:leaf'; m.side = DoubleSide; m.alphaTest = 0.44; m.specularIntensity = 0.22; // 重なり合う葉は互いに影を落とすため、面としての照り返しは弱い
-  const aux = attribute('aux', 'vec4'), tint = attribute('iTint', 'vec4'), cell = attribute('iCell', 'vec4'), uv = varying(vec2(cell.x.add(aux.x), float(GRID - 1).sub(cell.y).add(aux.y)).div(GRID)), map = drawLeaves(size);
+  const m = new MeshPhysicalNodeMaterial(); m.name = 'veg:leaf'; m.side = DoubleSide; m.alphaTest = 0.44; m.specularIntensity = 0.42;
+  const aux = attribute('aux', 'vec4'), tint = attribute('iTint', 'vec4'), cell = attribute('iCell', 'vec4'), uv = varying(vec2(cell.x.add(aux.x), float(GRID - 1).sub(cell.y).add(aux.y)).div(GRID)), { map, tilt } = drawLeaves(size);
   // 風: 場所ごとに位相の違うゆっくりした揺れ + 突風の包絡 + 葉先の細かなふるえ
   const p = positionLocal, t = U.time, w = normalize(U.wind.add(vec3(1e-4, 0, 0))), along = dot(p.xz, w.xz);
   const gust = sin(t.mul(0.31).sub(along.mul(0.045))).mul(0.5).add(0.5).mul(0.65).add(0.35), slow = sin(t.mul(1.25).sub(along.mul(0.42)).add(p.y.mul(0.35))).mul(0.6).add(sin(t.mul(2.1).add(p.x.mul(0.63)).add(p.z.mul(0.47))).mul(0.4));
@@ -83,12 +88,15 @@ function foliageMaterial(U, size) {
   const k = aux.z.mul(tint.a).mul(U.windPower).mul(gust), swayed = p.add(w.mul(slow.mul(0.8).add(0.45)).mul(k)).add(vec3(0, -0.35, 0).mul(k).mul(k)).add(flut.mul(k.mul(0.14).add(aux.z.mul(0.004))));
   // 揺れた位置を前フレームの位置としても使う。変位を速度と取り違えて葉がにじむのを防ぐ
   m.positionNode = Fn(() => { const q = swayed.toVar(); positionPrevious.assign(q); return q; })(); m.castShadowPositionNode = swayed;
-  const s = texture(map, uv), g = uv.mul(size), dx = dFdx(g), dy = dFdy(g), mip = max(log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-6)).mul(0.5), 0), alpha = s.a.mul(mip.mul(0.24).add(1));
-  const big = vec3(cell.z, max(float(1).sub(cell.z.mul(cell.z)).sub(cell.w.mul(cell.w)), 0).sqrt(), cell.w), n = varying(normalLocal.mul(0.42).add(big.mul(0.74))).normalize();
+  const s = texture(map, uv).bias(U.mipBias.mul(0.7)), lf = texture(tilt, uv).bias(U.mipBias.mul(0.7)).rg.mul(255 / 127).sub(128 / 127).toVar(), g = uv.mul(size), dx = dFdx(g), dy = dFdy(g), mip = max(log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-6)).mul(0.5), 0), alpha = s.a.mul(mip.mul(0.24).add(1));
+  const big = vec3(cell.z, max(float(1).sub(cell.z.mul(cell.z)).sub(cell.w.mul(cell.w)), 0).sqrt(), cell.w), soft = varying(normalLocal.mul(0.42).add(big.mul(0.74))).normalize();
+  // 茂み全体の丸みに、葉 1 枚ごとの向きを足す。面の接線は画面上の微分から求める
+  const px = dFdx(positionWorld), py = dFdy(positionWorld), ux = dFdx(uv), uy = dFdy(uv), det = ux.x.mul(uy.y).sub(ux.y.mul(uy.x)), sg = sign(det).add(1e-6), Tu = normalize(px.mul(uy.y).sub(py.mul(ux.y)).mul(sg).add(1e-7)), Tv = normalize(py.mul(ux.x).sub(px.mul(uy.x)).mul(sg).add(1e-7));
+  const n = normalize(soft.add(Tu.mul(lf.x)).add(Tv.mul(lf.y))).toVar();
   const ao = varying(aux.w), raw = s.rgb.mul(varying(tint.rgb)), col = mix(vec3(dot(raw, vec3(0.30, 0.59, 0.11))), raw, 0.80).mul(vec3(0.96, 0.93, 0.96)).mul(ao); // 潮風にさらされた葉の、少しくすんだ緑
-  m.colorNode = vec4(col, alpha); m.roughnessNode = float(0.8); m.metalnessNode = float(0); m.normalNode = normalize(cameraViewMatrix.transformDirection(n));
-  const V = normalize(cameraPosition.sub(positionWorld)), L = U.lightDir, back = pow(clamp(dot(V, L.negate()), 0, 1), 3).mul(0.55).add(clamp(dot(n, L).negate(), 0, 1).mul(0.24)).add(0.03);
-  m.emissiveNode = col.mul(vec3(1.2, 1.15, 0.38)).mul(U.lightColor).mul(back).mul(ao.mul(ao)).div(Math.PI);
+  m.colorNode = vec4(col, alpha); m.roughnessNode = float(0.58); m.metalnessNode = float(0); m.normalNode = normalize(cameraViewMatrix.transformDirection(n));
+  const V = normalize(cameraPosition.sub(positionWorld)), L = U.lightDir, back = pow(clamp(dot(V, L.negate()), 0, 1), 3).mul(0.46).add(clamp(dot(n, L).negate(), 0, 1).mul(0.22)).add(0.03);
+  m.emissiveNode = col.mul(vec3(0.98, 1.12, 0.46)).mul(U.lightColor).mul(back).mul(ao.mul(ao)).div(Math.PI);
   const shade = new MeshBasicNodeMaterial(); shade.name = 'veg:shade'; shade.side = DoubleSide; shade.alphaTest = 0.4; shade.colorNode = vec4(0, 0, 0, alpha); shade.castShadowPositionNode = swayed; shade.positionNode = Fn(() => { const q = vec3(0, -40, 0).toVar(); positionPrevious.assign(q); return q; })();
   return { leaf: m, shade };
 }
@@ -114,7 +122,7 @@ function clump(n, size, seed, fan = true) {
 }
 /** 草の株: 交差する 3 枚、上半分がしなる */
 function tuft() {
-  const m = new Mesher(); for (let i = 0; i < 3; i++) { const a = (i * Math.PI) / 3 + 0.2, c = Math.cos(a), s = Math.sin(a), o = (i - 1) * 0.08, row = [0, 0.5, 1].map((v) => [-0.5, 0.5].map((u) => { const b = v * v * 0.10; return m.v([c * u - s * (o + b), v, s * u + c * (o + b)], nrm([c * u * 0.5, 1, s * u * 0.5]), [u * 0.97 + 0.5, v * 0.97 + 0.012, v * v, 0.42 + 0.58 * Math.min(1, v * 1.5)]); })); for (let j = 0; j < 2; j++) m.i.push(row[j][0], row[j][1], row[j + 1][1], row[j][0], row[j + 1][1], row[j + 1][0]); }
+  const m = new Mesher(); for (let i = 0; i < 3; i++) { const a = (i * Math.PI) / 3 + 0.2, c = Math.cos(a), s = Math.sin(a), o = (i - 1) * 0.08, row = [0, 0.5, 1].map((v) => [-0.5, 0.5].map((u) => { const b = v * v * 0.10; return m.v([c * u - s * (o + b), v, s * u + c * (o + b)], nrm([c * u * 0.5, 1, s * u * 0.5]), [u * 0.97 + 0.5, v * 0.97 + 0.012, v * v, 0.70 + 0.30 * Math.min(1, v * 1.5)]); })); for (let j = 0; j < 2; j++) m.i.push(row[j][0], row[j][1], row[j + 1][1], row[j][0], row[j + 1][1], row[j + 1][0]); }
   return m.geometry();
 }
 /** 壁に沿って垂れる蔓 1 本 (幅 1・長さ 1)。上端は天端に掛かり、+Z が壁の表。葉の列は iCell.x の小数部で選ぶ */
@@ -156,7 +164,7 @@ const vary = (r, c, a = 0.12, h = 0.1) => { const b = 1 + r.range(-a, a), w = r.
 const BARK = [0.62, 0.52, 0.42];
 /** 広い地形に合わせた色むら: 潮風と乾きで枯れ色に寄る場所 (0 = みずみずしい, 1 = 枯れ) */
 const dryness = (x, z) => Math.min(1, Math.max(0, 0.42 + 0.30 * Math.sin(x * 0.23 + 1.1) * Math.sin(z * 0.19 + 0.4) + 0.24 * Math.sin(x * 0.61 - z * 0.47 + 0.8) + 0.12 * Math.sin(x * 1.7 + z * 1.3)));
-const GREEN = [0.80, 0.92, 0.80], STRAW = [1.52, 1.18, 0.84];
+const GREEN = [0.98, 1.10, 0.92], STRAW = [1.55, 1.27, 0.86];
 const grassTint = (r, x, z, k = 1) => vary(r, blend(GREEN, STRAW, Math.pow(dryness(x, z), 1.7) * k), 0.17, 0.09);
 
 /** 葉塊の影の代理。葉塊そのものより粗く、少ない枚数で木漏れ日の粒を作る */
@@ -297,10 +305,10 @@ function plantGrass(P, Q) {
   const r = rng(99), clumpy = (x, z) => Math.sin(x * 0.9 + 1.3) * Math.sin(z * 0.77) + Math.sin(x * 0.31 - z * 0.42) * 0.8;
   const put = (x, z, y, s, cell, c, sway = 0.07) => P.tuft.put([x, y - 0.02, z], _q.setFromAxisAngle(_Y, r() * 6.2832), [s * r.range(1, 1.5), s, s * r.range(1, 1.5)], cell, c, sway);
   const kind = (x, z, wild) => (r.chance(wild) ? C.wild : C.grass);
-  const zone = (x0, x1, z0, z1, n, s0, s1) => { for (let i = 0; i < n * Q; i++) { const x = r.range(x0, x1), z = r.range(z0, z1), d = corridorSD(x, z); if (d < 0.12 || clumpy(x, z) < r.range(-1.4, 0.4) || buildingSD(x, z) < 0.35) continue; const s = r.range(s0, s1) * (d < 0.8 ? 1.12 : 1), g = groundY(x, z); if (!blocks(x, z, g) && blocks(x, z, g + s, 0.1)) continue; put(x, z, g, s, kind(x, z, 0.13), grassTint(r, x, z)); } };
-  zone(-46, -22, -48, -23, 900, 0.24, 0.5); zone(3, 24, -34, -3.3, 3400, 0.16, 0.40); zone(24, 70, -26, -3.5, 2000, 0.24, 0.48); zone(-6, 40, -62, -36, 1900, 0.28, 0.55); zone(-36, -22, -78, -45, 700, 0.25, 0.5); zone(-90, -34, -11, -5, 900, 0.25, 0.5);
+  const zone = (x0, x1, z0, z1, n, s0, s1, sparse = -1.4) => { for (let i = 0; i < n * Q; i++) { const x = r.range(x0, x1), z = r.range(z0, z1), d = corridorSD(x, z); if (d < 0.12 || clumpy(x, z) < r.range(sparse, 0.4) || buildingSD(x, z) < 0.35) continue; const s = r.range(s0, s1) * (d < 0.8 ? 1.12 : 1), g = groundY(x, z); if (!blocks(x, z, g) && blocks(x, z, g + s, 0.1)) continue; put(x, z, g, s, kind(x, z, 0.13), grassTint(r, x, z)); } };
+  zone(-46, -22, -48, -23, 3200, 0.14, 0.42, -1.9); zone(3, 24, -34, -3.3, 11000, 0.10, 0.27, -2.2); zone(24, 70, -26, -3.5, 2000, 0.24, 0.48); zone(-6, 40, -62, -36, 4200, 0.16, 0.42, -1.8); zone(-36, -22, -78, -45, 700, 0.25, 0.5); zone(-90, -34, -11, -5, 900, 0.25, 0.5);
   // 公園の芝の伸びた所
-  for (let i = 0; i < 1300 * Q; i++) { const x = r.range(PARK.x0 + 0.6, PARK.x1 - 0.5), z = r.range(PARK.z0 + 0.5, PARK.z1 - 0.4), edge = Math.min(x - PARK.x0, PARK.x1 - x, z - PARK.z0, PARK.z1 - z); if (edge > 2.6 && clumpy(x * 1.6, z * 1.6) < 0.1) continue; put(x, z, PARK.y + 0.02, r.range(0.09, 0.24), kind(x, z, 0.1), grassTint(r, x * 1.7, z * 1.7, 0.9), 0.03); }
+  for (let i = 0; i < 6500 * Q; i++) { const x = r.range(PARK.x0 + 0.6, PARK.x1 - 0.5), z = r.range(PARK.z0 + 0.5, PARK.z1 - 0.4), edge = Math.min(x - PARK.x0, PARK.x1 - x, z - PARK.z0, PARK.z1 - z); if (edge > 2.6 && clumpy(x * 1.6, z * 1.6) < r.range(-2.4, -0.2)) continue; put(x, z, PARK.y + 0.02, r.range(0.05, 0.13) * (edge < 1.4 ? 1.7 : 1), kind(x, z, 0.1), grassTint(r, x * 1.7, z * 1.7, 0.9), 0.03); }
   // 路肩・壁際の雑草 (通路の内側ぎりぎり)
   const line = (edge, dens) => { for (const [x, z, gx, gz] of edge) { if (r() > dens * Q || (z > -5.6 && x < 7)) continue; const o = r.range(0.05, 0.2), px = x - gx * o, pz = z - gz * o; put(px, pz, groundY(px, pz) + (x < roadX(z) && z < -13 ? 0.12 : 0.01), r.range(0.10, 0.28), kind(px, pz, 0.2), grassTint(r, px, pz), 0.04); } };
   line(traceEdge(eastEdgeX(-19, 0), -19, 0, 0.16, 260, 1).filter(([x]) => x < 40), 0.42); line(traceEdge(eastEdgeX(-47, 0), -47, 0, 0.2, 300, -1).filter(([x, z]) => z < -47), 0.4); line(traceEdge(westEdgeX(-14, 0), -14, 0, 0.2, 330, -1).filter(([x, z]) => z < -14), 0.36);

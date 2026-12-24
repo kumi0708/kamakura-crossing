@@ -90,9 +90,11 @@ export class Ocean {
       const vv = va.add(0.0007), D = exp(e.x.mul(e.x).div(vv.x).add(e.y.mul(e.y).div(vv.y)).mul(-0.5)).div(sqrt(vv.x.mul(vv.y)).mul(6.28318));
       const FH = float(0.02).add(float(0.98).mul(pow(max(dot(H, V), 0).oneMinus(), 5)));
       const spec = D.mul(FH).div(max(NV, 0.06).mul(4).mul(pow(max(H.y, 0.12), 4))).mul(smoothstep(-0.02, 0.03, Ld.y)).toVar();
-      const cell = max(d.mul(0.0032), 0.06), lod = floor(log2(cell)), cs0 = pow(2, lod), gp = p.div(cs0), gi = floor(gp), h2 = hash22(gi.add(lod.mul(13.7)));
-      const tk = floor(U.time.mul(9).add(h2.x.mul(31))), glint = smoothstep(0.975, 1, hash21(gi.add(tk.mul(0.37)))).mul(smoothstep(0.5, 0.05, length(fract(gp).sub(h2.mul(0.5).add(0.25))))).mul(46);
-      spec.mulAssign(mix(float(1), glint.mul(0.75).add(0.55), smoothstep(12, 60, d)));
+      // 粒の大きさは画素とほぼ同じ。明るさは一様でなく、強い閃きほどまれ
+      const cell = max(d.mul(0.0015), 0.03), lod = floor(log2(cell)), cs0 = pow(2, lod), gp = p.div(cs0.mul(vec2(1.5, 1))), gi = floor(gp), h2 = hash22(gi.add(lod.mul(13.7)));
+      // 閃く確率は、その場所の平均の反射の強さに比例する。光の道から外れるほどまばらになる
+      const tk = floor(U.time.mul(8).add(h2.x.mul(31))), pr = clamp(spec.mul(0.010), 0, 0.30), on = smoothstep(pr.oneMinus(), pr.mul(0.4).oneMinus(), hash21(gi.add(tk.mul(0.37)))).mul(smoothstep(0.0005, 0.004, pr)), glint = on.mul(smoothstep(0.5, 0.05, length(fract(gp).sub(h2.mul(0.5).add(0.25))))).mul(min(spec.mul(3).add(7), 60));
+      spec.assign(mix(spec, spec.mul(0.72).add(glint), smoothstep(12, 60, d)));
       const sun = U.lightColor.mul(min(spec, 90)).mul(mix(float(1), float(0.26), U.night)); // 月の道は、波の粒が見える明るさに留める
       // 水中の散乱: 深いほど青く、砂の舞う浅瀬は緑がかる
       const zen = sky.atmosphere.radiance(vec3(0, 0.8, 0.6)), Esky = zen.mul(3.4), Esun = U.lightColor.mul(max(Ld.y, 0)).mul(0.94), E = Esun.add(Esky).toVar();
@@ -109,14 +111,20 @@ export class Ocean {
       under.addAssign(vec3(0.05, 0.30, 0.235).mul(thin).mul(U.lightColor).mul(0.075).mul(smoothstep(260, 60, d).mul(0.7).add(0.3)));
       const col = mix(under, refl, F).add(sun).toVar();
       // 泡: 沖の白波 + 砕波 + 水際のレース
-      const adv = vec2(p.x, p.y.add(s.mul(0.0))).add(vec2(0, U.time.mul(-0.35))), f0 = foamTex.sample(p.div(7.3).add(vec2(0, r.x.mul(0.05)))).toVar(), f1 = foamTex.sample(adv.div(2.7)).toVar();
+      // 濃い所は白い塊、薄れるにつれて網目になり、最後は筋だけが残る
+      const adv = p.add(vec2(0, U.time.mul(-0.35))), close = smoothstep(90, 25, d).toVar(), f0 = foamTex.sample(p.div(7.3).add(vec2(0, r.x.mul(0.05)))).toVar(), f1 = foamTex.sample(adv.div(2.7)).toVar(), f2 = foamTex.sample(vec2(adv.x.mul(0.8).sub(adv.y.mul(0.6)), adv.x.mul(0.6).add(adv.y.mul(0.8))).div(1.1)).toVar();
       const cap = smoothstep(-0.22, -0.52, jac.mul(rough)).mul(smoothstep(0.62, 0.95, gust)).mul(open).mul(f0.g.mul(1.6)).mul(smoothstep(2200, 500, d));
-      const lace = f0.r.mul(0.6).add(f1.r.mul(0.6)), density = b.y.toVar();
-      const surf = smoothstep(density.oneMinus(), density.oneMinus().add(0.42), lace.mul(0.72).add(f0.g.mul(0.5)).add(density.mul(0.32))).mul(smoothstep(0.02, 0.16, density));
-      const wash = smoothstep(9, 0, water).mul(smoothstep(-0.05, 0.15, water)).mul(lace.mul(1.1)).mul(smoothstep(4, -2, s)).mul(0.95);
+      const net = f0.r.mul(0.42).add(f1.r.mul(0.52)).add(f2.r.mul(0.34).mul(close)).mul(0.66).add(f0.g.mul(0.40)).add(f1.b.sub(0.5).mul(0.34)).toVar(), density = b.y.toVar();
+      const cover = (k, w) => { const th = mix(float(1.0), float(0.10), pow(clamp(k, 0, 1), 0.8)); return smoothstep(th, th.add(w), net); };
+      const roller = smoothstep(0.015, 0.05, b.w).mul(smoothstep(0.26, 0.11, b.w.add(f1.g.sub(0.5).mul(0.34)).add(f2.g.sub(0.5).mul(0.12)))).mul(smoothstep(0.30, 0.62, density)).toVar();
+      const surf = cover(density, 0.17).mul(smoothstep(0.03, 0.14, density));
+      const shoreIn = smoothstep(-0.05, 0.15, water).mul(smoothstep(4, -2, s)), wash = cover(smoothstep(9, 0, water).mul(0.80), 0.22).mul(shoreIn).mul(0.92);
       const rim = smoothstep(0.42, 0.06, water).mul(f1.g.mul(0.9).add(0.25)).mul(smoothstep(3, -0.5, s));
-      const foam = clamp(cap.add(surf).add(wash).add(rim), 0, 1).mul(smoothstep(900, 350, d).mul(0.6).add(0.4)).toVar();
-      col.assign(mix(col, vec3(0.80, 0.83, 0.84).mul(E.mul(0.9).add(Esky.mul(0.15))).div(Math.PI).mul(f1.b.mul(0.35).add(0.74)), foam));
+      const foam = clamp(cap.add(surf.mul(density.mul(0.45).add(0.55))).add(roller).add(wash).add(rim), 0, 1).mul(smoothstep(900, 350, d).mul(0.6).add(0.4)).toVar();
+      // 泡の塊の凹凸: 光の来る側との高さの差で陰影を付ける
+      const toSun = Ld.xz.mul(0.16), lump = f1.g.mul(0.62).add(f2.g.mul(0.38)), lump2 = foamTex.sample(adv.add(toSun).div(2.7)).g.mul(0.62).add(f2.g.mul(0.38)), relief = clamp(lump.sub(lump2).mul(4.2).add(0.90), 0.5, 1.18).mul(f1.b.mul(0.30).add(0.80));
+      const thick = clamp(roller.add(density.mul(0.5)), 0, 1), foamA = mix(vec3(0.58, 0.67, 0.67), vec3(0.86, 0.88, 0.88), thick);
+      col.assign(mix(col, foamA.mul(E.mul(0.9).add(Esky.mul(0.15))).div(Math.PI).mul(relief), foam));
       // 大気遠近と、水平線に薄くたなびく海霧
       const hz = sky.atmosphere.haze(V.negate()), mist = vnoise(vec2(V.x.div(max(abs(V.z), 0.2)).mul(5), U.time.mul(0.01))).mul(0.35).add(0.75);
       const fogA = float(1).sub(exp(d.mul(-0.000088).mul(mist).sub(pow(d.div(14500), 2)))).mul(0.965);

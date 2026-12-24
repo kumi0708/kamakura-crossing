@@ -1,13 +1,12 @@
 import * as THREE from 'three/webgpu';
 import { positionWorld, positionWorldDirection, cameraPosition, length, exp, float, fog, max, pow, Fn, vec4 } from 'three/tsl';
-import { SunLight } from 'three/addons/lights/SunLight.js';
-import { SunLightNode } from 'three/addons/lights/SunLightNode.js';
 import { U } from './core/context.js';
 import { QUALITY, detectQuality } from './core/quality.js';
 import { Clock } from './core/clock.js';
 import { Pipeline } from './core/pipeline.js';
 import { IndirectLight } from './core/gi.js';
 import { Warmup } from './core/warmup.js';
+import { SoftSunLight, shadowSize } from './core/sunShadow.js';
 import { baking } from './materials/bake.js';
 import { MaterialLibrary } from './materials/library.js';
 import { TimeOfDay, PRESETS } from './sky/timeofday.js';
@@ -17,7 +16,6 @@ import { evaluateRail } from './rail/schedule.js';
 import { Director, MODES } from './camera/director.js';
 import { UI } from './ui/ui.js';
 
-SunLight.registerNode(SunLightNode);
 const Q = new URLSearchParams(location.search);
 
 /** 街を構成するモジュールの読み込み口。画面に出てから取りに行く */
@@ -33,7 +31,11 @@ const only = Q.get('only')?.split(',');
 class App {
   constructor() { this.canvas = document.getElementById('view'); this.uiRoot = document.getElementById('ui'); this.frame = 0; this.real = 0; this.scaleMode = 'auto'; this.scale = 1; this.perf = { fps: 60, ms: 16.7, calls: 0, tris: 0, geoms: 0, tex: 0, res: '', backend: '', quality: '', three: 'r' + THREE.REVISION }; this.soundOn = false; this.presetId = 'noon'; }
   /** 描画装置に積んだ仕事が終わるまで待つ */
-  async settle() { await this.renderer?.backend.device?.queue.onSubmittedWorkDone(); }
+  /** 発注した描画が GPU で終わるまで待つ (待たずに積み続けると、WebGL 2 では命令が溜まって固まる) */
+  async settle() {
+    const b = this.renderer?.backend; if (!b) return; if (b.device) return b.device.queue.onSubmittedWorkDone(); const { gl } = b, mark = gl?.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (!mark) return;
+    gl.flush(); while (gl.clientWaitSync(mark, 0, 0) === gl.TIMEOUT_EXPIRED) await new Promise((ok) => setTimeout(ok, 4)); gl.deleteSync(mark);
+  }
   async progress(p, s) { (this.timing ??= []).push([s, Math.round(performance.now())]); this.load ??= this._loader(); this.load.style.setProperty('--p', p * 100 + '%'); this.load.querySelector('.bar').style.setProperty('--p', p * 100 + '%'); this.load.querySelector('p').textContent = s; return new Promise((r) => setTimeout(r, 0)); }
   _loader() { const d = document.createElement('div'); d.id = 'load'; d.innerHTML = '<h1>潮騒踏切</h1><div class="bar"></div><p role="status"></p>'; document.body.append(d); return d; }
 
@@ -50,7 +52,7 @@ class App {
     scene.backgroundNode = Fn(() => sky.color(positionWorldDirection))();
     // 大気遠近: 遠い物ほど、その方位の地平線の色へ溶ける
     const d = length(positionWorld.sub(cameraPosition)); scene.fogNode = fog(sky.atmosphere.haze(positionWorld.sub(cameraPosition).normalize()), float(1).sub(exp(d.mul(-0.000135))));
-    const sun = (this.sunLight = new SunLight(0xffffff, 1)); sun.castShadow = true; sun.shadow.mapSize.set(this.quality.shadow, this.quality.shadow); sun.shadow.camera.far = this.quality.shadowFar; sun.shadow.normalBias = 0.035; sun.shadow.bias = -0.0002; sun.shadow.radius = 1.6; scene.add(sun);
+    const sun = (this.sunLight = new SoftSunLight(0xffffff, 1)); sun.castShadow = true; sun.shadow.mapSize.setScalar(shadowSize(r.backend, this.quality.shadow)); sun.shadow.camera.far = this.quality.shadowFar; sun.shadow.normalBias = 0.006; sun.shadow.bias = -0.00012; sun.shadow.radius = 1.25; scene.add(sun);
     this.mats = new MaterialLibrary(r, { size: this.quality.name === 'Low' ? 512 : 1024 });
     const ctx = (this.ctx = { renderer: r, scene, camera, U, mats: this.mats, quality: this.quality, sky });
     this.mods = {}; this.list = []; const colliders = [], statics = [];
@@ -116,7 +118,8 @@ class App {
     else if (f > 58.5 && this.scale < 1 && this.real > (this._up ?? 0)) { this.scale = Math.min(1, this.scale * 1.08); this._cool = this.real + 4; this._up = this.real + 12; this.resize(); }
   }
   setScale(v) { this.scaleMode = v; if (v !== 'auto') this.scale = +v; else this.scale = 1; this.resize(); }
-  resize() { const w = innerWidth, h = innerHeight, d = Math.min(devicePixelRatio, this.quality.maxDpr, Math.sqrt(this.quality.maxPixels / (w * h))) * this.scale; this.renderer.setPixelRatio(d); this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.perf.res = `${Math.round(w * d)}×${Math.round(h * d)}`; }
+  /** 画面へ出す画素数は保ち、三次元の描画解像度だけを負荷に合わせる */
+  resize() { const w = innerWidth, h = innerHeight, d = Math.min(devicePixelRatio, this.quality.maxDpr, Math.sqrt(this.quality.maxPixels / (w * h))), rs = Math.min(1, this.quality.render * this.scale); this.renderer.setPixelRatio(d); this.pipeline?.setRenderScale(rs); this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.perf.res = `${Math.round(w * d)}×${Math.round(h * d)} (描画 ${Math.round(rs * 100)}%)`; }
 
   setMode(id, cut) { const was = this.director.mode; this.director.setMode(id, { cut }); if (id === 'photo' && was !== 'photo') { this._resume = this.clock.playing; this.clock.playing = false; } else if (was === 'photo' && id !== 'photo') { this.clock.playing = this._resume ?? true; this.pipeline.setDof(false); } this.pipeline.p.letterbox.value = id === 'cinema' ? this._bars() : 0; this.dismissTitle(); this.ui.sync(); const m = MODES.find((x) => x.id === id); this.ui.toast((matchMedia('(pointer: coarse)').matches && m.touch) || m.hint); }
   _bars() { const a = innerWidth / innerHeight; return a < 2.0 && a > 1.3 ? (1 - a / 2.2) / 2 : 0; }

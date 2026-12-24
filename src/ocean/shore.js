@@ -28,7 +28,7 @@ const alongshore = (x) => vnoise(vec2(x.mul(0.021), 3.3)).mul(0.9).add(vnoise(ve
 
 /**
  * 砕波の断面
- * @returns vec4(高さ, 泡の濃さ, 波頭の強さ, 波の通し番号の乱数)
+ * @returns vec4(高さ, 泡の濃さ, 波頭の強さ, 波の中での位置 0 = 前縁)
  */
 export const breaker = /*@__PURE__*/ Fn(([s, x]) => {
   // 沖ほど間隔が広い (浅水変形)
@@ -40,9 +40,9 @@ export const breaker = /*@__PURE__*/ Fn(([s, x]) => {
   const front = smoothstep(0, 0.13, f), back = exp(f.sub(0.13).max(0).mul(-6.4));
   const crest = front.mul(back);
   const broken = smoothstep(27, 15, s.add(vnoise(vec2(x.mul(0.05), id)).mul(12)).sub(4));
-  const trail = exp(f.sub(0.09).max(0).mul(mix(float(16), float(3.0), broken))).reciprocal().mul(smoothstep(0.02, 0.1, f));
+  const trail = exp(f.sub(0.09).max(0).mul(mix(float(9), float(2.3), broken))).reciprocal().mul(smoothstep(0.02, 0.1, f));
   const foam = trail.mul(mix(smoothstep(0.55, 1, power).mul(0.35), float(1), broken)).mul(smoothstep(0.12, 0.6, power)).mul(smoothstep(60, 24, s));
-  return vec4(crest.mul(env).mul(0.92), foam.mul(smoothstep(-3, 2, s).mul(0.6).add(0.4)), crest.mul(env), power);
+  return vec4(crest.mul(env).mul(0.92), foam.mul(smoothstep(-3, 2, s).mul(0.6).add(0.4)), crest.mul(env), f);
 });
 
 /** 遡上: 現在の水際が平均汀線から何 m 陸へ上がっているか → vec2(現在, この周期の最大) */

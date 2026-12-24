@@ -10,10 +10,12 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Fn, float, vec2, vec3, positionWorld, smoothstep, mix, uniform, attribute, texture, step, max, min, abs, clamp, uv } from 'three/tsl';
 import {
   corridorSD, corridorY, terraceY, beachY, groundY, seawallZ, railZ, r134Z, roadX, roadY, roadHalfWidth, westWalkWidth, SIDE_ROAD, SIDE_ROAD_HALF, R134_HALF_WIDTH, SEAWALK_WIDTH,
-  sdHill, CROSSING, STAIRS, stairsY, PARK, STATION, lerpTable,
+  sdHill, sideRoadNearest, CROSSING, STAIRS, stairsY, PARK, STATION, lerpTable,
 } from './layout.js';
 import { vnoise } from '../materials/noise.js';
-import { shoreWetness } from '../ocean/shore.js';
+import { shoreWetness, shoreDistance } from '../ocean/shore.js';
+import { groundMaterial, highwayMaterial, sidewalkMaterial, paintMaterial, cliffMaterial, beachMaterial } from './groundMaterials.js';
+import { eastEdgeX, traceEdge } from './buildings.js';
 
 const axis = (parts) => { const out = []; for (const [a, b, d] of parts) { const n = Math.max(1, Math.round((b - a) / d)); for (let i = 0; i < n; i++) out.push(a + ((b - a) * i) / n); } out.push(parts.at(-1)[1]); return out; };
 const isTrack = (x, z) => Math.abs(z - railZ(x)) < 2.25;
@@ -23,16 +25,33 @@ const insideY = (x, z) => (isTrack(x, z) && Math.abs(x) < 445 ? -0.42 : corridor
 const outsideY = (x, z) => (z > r134Z(x) ? beachY(x, z) : terraceY(x, z));
 
 class Builder {
-  constructor() { this.p = []; this.n = []; this.c = []; this.u = []; }
+  constructor() { this.p = []; this.n = []; this.c = []; this.u = []; this.s = []; }
   tri(a, b, c, n, col = null, uvs = null) { for (const [i, v] of [a, b, c].entries()) { this.p.push(...v); this.n.push(...(Array.isArray(n[0]) ? n[i] : n)); if (col) this.c.push(...(Array.isArray(col[0]) ? col[i] : col)); if (uvs) this.u.push(...uvs[i]); } }
-  geometry() { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3)); if (this.c.length) g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3)); if (this.u.length) g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2)); return g; }
+  geometry() { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3)); if (this.c.length) g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3)); if (this.u.length) g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2)); if (this.s.length) g.setAttribute('surf', new THREE.Float32BufferAttribute(this.s, 4)); return g; }
 }
 const normalFrom = (f, x, z, e = 0.35) => { const a = f(x + e, z) - f(x - e, z), b = f(x, z + e) - f(x, z - e), l = Math.hypot(a, 2 * e, b); return [-a / l, (2 * e) / l, -b / l]; };
 
+/** 滑り止めの輪が並ぶコンクリート舗装 (脇道と、坂の急な区間) までの符号付き距離 */
+function ringSD(x, z) {
+  const dh = sdHill(x, z), side = Math.max(sideRoadNearest(x, z).d - (SIDE_ROAD_HALF + 0.12), 0.45 - dh);
+  if (z > -48 || z < -122) return side; const k = 1 / Math.hypot(1, roadX(z + 0.5) - roadX(z - 0.5));
+  return Math.min(side, Math.max(Math.abs(x - roadX(z)) * k - (roadHalfWidth(z) + 0.02), z + 52, -118 - z));
+}
+/** 地面の頂点が持つ舗装の情報: 坂の中心からの距離, 輪止め舗装までの距離, 縁までの距離, 坂か */
+const surfAt = (x, z) => { const hill = z < -2.2 && sdHill(x, z) < 1.2; return [hill ? (x - roadX(z)) / Math.hypot(1, roadX(z + 0.5) - roadX(z - 0.5)) : 50, Math.max(-3, Math.min(3, ringSD(x, z))), Math.min(6, -corridorSD(x, z)), hill ? 1 : 0]; };
+
+const GROUND = { xs: null, zs: null };
+/** 描画される三角形の上の高さ。標示をぴったり貼るために使う */
+function meshY(x, z) {
+  const { xs, zs } = GROUND, find = (a, v) => { let lo = 0, hi = a.length - 2; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (a[m] <= v) lo = m; else hi = m - 1; } return lo; };
+  const i = find(xs, x), j = find(zs, z), u = (x - xs[i]) / (xs[i + 1] - xs[i]), v = (z - zs[j]) / (zs[j + 1] - zs[j]), h = (a, b) => insideY(xs[i + a], zs[j + b]), A = h(0, 0), B = h(0, 1), C = h(1, 1), D = h(1, 0);
+  if ((i + j) & 1) return u < v ? A + (B - A) * v + (C - B) * u : A + (D - A) * u + (C - D) * v; return u + v < 1 ? A + (D - A) * u + (B - A) * v : C + (B - C) * (1 - u) + (D - C) * (1 - v);
+}
+
 function buildGround() {
   const xs = axis([[-460, -200, 8], [-200, -80, 3], [-80, -34, 1.6], [-34, 34, 0.8], [34, 90, 1.6], [90, 200, 3], [200, 460, 8]]);
-  const zs = axis([[-440, -200, 9], [-200, -110, 3], [-110, -56, 1.6], [-56, 26, 0.8], [26, 70, 2], [70, 190, 8]]);
-  const inside = new Builder(), terrace = new Builder(), beach = new Builder(), cuts = [];
+  const zs = axis([[-440, -200, 9], [-200, -110, 3], [-110, -56, 1.6], [-56, 26, 0.8], [26, 70, 2], [70, 190, 8]]); GROUND.xs = xs; GROUND.zs = zs;
+  const inside = new Builder(), ringed = new Builder(), terrace = new Builder(), beach = new Builder(), cuts = [];
   const cache = new Map(), key = (i, j) => i * 10000 + j;
   const vert = (i, j) => { const k = key(i, j); let v = cache.get(k); if (!v) { const x = xs[i], z = zs[j]; v = { x, z, d: corridorSD(x, z) }; cache.set(k, v); } return v; };
   const cross = (a, b) => {
@@ -43,11 +62,11 @@ function buildGround() {
   };
   const put = (poly, isIn) => {
     const cx = poly.reduce((s, p) => s + p.x, 0) / poly.length, cz = poly.reduce((s, p) => s + p.z, 0) / poly.length;
-    const sea = !isIn && cz > r134Z(cx), B = isIn ? inside : sea ? beach : terrace, f = isIn ? insideY : outsideY;
+    const sea = !isIn && cz > r134Z(cx), S = isIn ? poly.map((p) => surfAt(p.x, p.z)) : null, B = isIn ? (S.every((q) => q[1] > 0.06) ? inside : ringed) : sea ? beach : terrace, f = isIn ? insideY : outsideY;
     const P = poly.map((p) => { let q = p; if (p.d === 0) { const s = 1e-3; q = { x: p.x + (cx - p.x) * s, z: p.z + (cz - p.z) * s }; } return [p.x, f(q.x, q.z), p.z]; });
     const N = poly.map((p) => (isIn ? [0, 1, 0] : normalFrom(f, p.x, p.z, sea ? 0.6 : 0.9)));
     if (isIn) for (let i = 0; i < N.length; i++) N[i] = normalFrom(corridorY, poly[i].x * 0.98 + cx * 0.02, poly[i].z * 0.98 + cz * 0.02, 0.12);
-    for (let i = 1; i < P.length - 1; i++) B.tri(P[0], P[i], P[i + 1], [N[0], N[i], N[i + 1]]);
+    for (let i = 1; i < P.length - 1; i++) { B.tri(P[0], P[i], P[i + 1], [N[0], N[i], N[i + 1]]); if (S) B.s.push(...S[0], ...S[i], ...S[i + 1]); }
   };
   const clip = (tri) => {
     const inn = tri.filter((v) => v.d <= 0).length;
@@ -60,7 +79,7 @@ function buildGround() {
     const a = vert(i, j), b = vert(i, j + 1), c = vert(i + 1, j + 1), d = vert(i + 1, j);
     if ((i + j) & 1) { clip([a, b, c]); clip([a, c, d]); } else { clip([a, b, d]); clip([b, c, d]); }
   }
-  return { inside: inside.geometry(), terrace: terrace.geometry(), beach: beach.geometry(), cuts };
+  return { inside: inside.geometry(), ringed: ringed.geometry(), terrace: terrace.geometry(), beach: beach.geometry(), cuts };
 }
 
 const grad = (x, z) => { const e = 0.05, a = corridorSD(x + e, z) - corridorSD(x - e, z), b = corridorSD(x, z + e) - corridorSD(x, z - e), l = Math.hypot(a, b) || 1; return [a / l, b / l]; };
@@ -69,13 +88,14 @@ const vn3 = (x, y, z) => { const i = Math.floor(x), j = Math.floor(y), k = Math.
 
 /** 切断線から擁壁を立ち上げる。素材は場所で選ぶ */
 function buildWalls(cuts) {
-  const kinds = { rock: new Builder(), blockWall: new Builder(), concreteWall: new Builder(), curb: new Builder() };
+  const kinds = { blockWall: new Builder(), concreteWall: new Builder(), curb: new Builder() };
   for (const [p, q] of cuts) {
     if (Math.hypot(p.x - q.x, p.z - q.z) < 1e-4) continue;
     const mx = (p.x + q.x) / 2, mz = (p.z + q.z) / 2, sea = mz > r134Z(mx);
     const info = [p, q].map((v) => { const g = grad(v.x, v.z), e = 0.02; const yi = corridorY(v.x - g[0] * e, v.z - g[1] * e), yo = sea ? beachY(v.x, v.z) : terraceY(v.x + g[0] * e, v.z + g[1] * e); return { ...v, g, yi, yo }; });
     const [a, b] = info, dy = (a.yo - a.yi + b.yo - b.yi) / 2, h = Math.abs(dy); if (h < 0.04) continue;
     const kind = sea ? 'concreteWall' : h < 0.7 ? 'curb' : mx > 2.5 && mz > -19 && mx < 9 ? 'rock' : mx > 9 && mz > -8 ? 'blockWall' : mx < roadX(mz) ? 'concreteWall' : 'blockWall';
+    if (kind === 'rock') continue; // buildCliff が細かい格子で作る
     const B = kinds[kind], face = dy > 0 ? -1 : 1;            // 高い側へ土が控えるので、壁は低い側を向く
     const na = [a.g[0] * face, 0, a.g[1] * face], nb = [b.g[0] * face, 0, b.g[1] * face];
     const rows = kind === 'rock' ? 10 : 1, lo = (v) => Math.min(v.yi, v.yo) - 0.35, hi = (v) => Math.max(v.yi, v.yo) + (dy > 0 && kind !== 'curb' ? 0.12 : 0);
@@ -103,8 +123,36 @@ function buildWalls(cuts) {
   return Object.fromEntries(Object.entries(kinds).map(([k, b]) => [k, b.geometry()]));
 }
 
+/** 岩壁: 縁をなぞって細かい格子を張り、層理と割れで押し出す。頂点色に、くぼみの遮蔽と天端からの距離を入れる */
+function buildCliff(detail) {
+  const step = detail > 0.7 ? 0.05 : 0.11, path = traceEdge(eastEdgeX(-19.25, 0), -19.25, 0, step, 1400, 1); let end = path.findIndex(([x, z]) => x > 9.15 && z > -8); if (end < 0) end = path.length; const N = end, R = detail > 0.7 ? 84 : 38, LIP = 6;
+  const fbm = (x, y, z, o) => { let v = 0, a = 0.5, n = 0; for (let i = 0; i < o; i++) { v += a * vn3(x, y, z); n += a; x *= 2.07; y *= 2.03; z *= 2.11; a *= 0.52; } return v / n; };
+  /** 割れ目で区切られた岩塊。塊ごとに出っ張りと傾きが違う */
+  const blocks = (s, y) => {
+    const u = s * 0.62 + (fbm(s * 0.9, y * 0.9, 3, 3) - 0.5) * 1.3, v = y * 1.25 + (fbm(s * 0.9, y * 0.9, 9, 3) - 0.5) * 0.7 + s * 0.10, i = Math.floor(u), j = Math.floor(v); let W = 0, H = 0, d1 = 9, d2 = 9;
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const ci = i + a, cj = j + b, dx = ci + 0.1 + 0.8 * hash(ci, cj, 1.7) - u, dy = cj + 0.1 + 0.8 * hash(ci, cj, 5.1) - v, d = Math.hypot(dx, dy), w = Math.exp(-d * 17); W += w; H += w * (hash(ci, cj, 8.3) + dx * (hash(ci, cj, 2.9) - 0.5) * 1.5 + dy * (hash(ci, cj, 4.4) - 0.62) * 1.1); if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d; }
+    return (H / W) * 0.27 - 0.06 * Math.max(0, 1 - (d2 - d1) / 0.12);
+  };
+  /** 層理: 硬い層は棚のように残り、柔らかい層はえぐれる。下面は切れ込み、上面はなだらか */
+  const strata = (s, y) => { const q = y * 3.6 + (fbm(s * 0.35, y * 0.3, 1, 3) - 0.5) * 2.6 + s * 0.05, i = Math.floor(q), f = q - i, a = hash(i, 3, 1), b = hash(i + 1, 3, 1), t = Math.min(1, Math.max(0, (f - 0.80) / 0.20)); return (a + (b - a) * t * t * (3 - 2 * t) - 0.5) * 0.17; };
+  const disp = (s, y) => blocks(s, y) + strata(s, y) + (fbm(s * 0.45, y * 0.5, 5, 3) - 0.5) * 0.50 + (fbm(s * 2.9, y * 3.6, 7, 4) - 0.5) * 0.17;
+  const cols = R + LIP + 1, pos = new Float32Array(N * cols * 3), uvs = new Float32Array(N * cols * 2), D = new Float32Array(N * cols), col = new Float32Array(N * cols * 3), idx = [];
+  for (let i = 0; i < N; i++) {
+    const [x, z, gx, gz] = path[i], s = i * step, lo = corridorY(x - gx * 0.03, z - gz * 0.03) - 0.3, hi = terraceY(x + gx * 0.03, z + gz * 0.03) + 0.10, fadeEnd = Math.min(1, Math.min(i, N - 1 - i) * step / 0.7);
+    for (let r = 0; r < cols; r++) {
+      const k = i * cols + r, t = Math.min(1, r / R), y = lo + (hi - lo) * t, foot = 1 - t, d = disp(s, y); let o = foot * 0.34 + (d - 0.02) * (0.35 + 0.65 * Math.min(1, foot * 5)) * fadeEnd, py = y;
+      if (r > R) { const q = (r - R) / LIP; o = o * (1 - q) - q * 0.42; py = hi - q * q * 0.17; } D[k] = d; pos[k * 3] = x - gx * Math.min(0.62, o); pos[k * 3 + 1] = py; pos[k * 3 + 2] = z - gz * Math.min(0.62, o); uvs[k * 2] = s; uvs[k * 2 + 1] = y + (r > R ? (r - R) * 0.075 : 0);
+      if (i && r) { const a = k - cols - 1, b = k - cols, c = k, e = k - 1; idx.push(a, e, c, a, c, b); }
+    }
+  }
+  for (let i = 0; i < N; i++) for (let r = 0; r < cols; r++) { const k = i * cols + r; let m = 0, n = 0; for (const [q, w] of [[2, 1], [5, 1], [10, 0.8]]) for (const [a, b] of [[q, 0], [-q, 0], [0, q], [0, -q]]) { const I = i + a, J = r + b; if (I < 0 || J < 0 || I >= N || J > R) continue; m += D[I * cols + J] * w; n += w; } const c = Math.max(0, m / n - D[k]); col[k * 3] = Math.max(0.5, 1 - c * 3.6); col[k * 3 + 1] = Math.max(0, (1 - r / R)) * (pos[(i * cols + R) * 3 + 1] - pos[i * cols * 3 + 1]) / 4; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+  const n = g.attributes.normal, m0 = (N >> 1) * cols + (R >> 1), p = path[N >> 1]; if (n.getX(m0) * -p[2] + n.getZ(m0) * -p[3] < 0) { for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; } g.setIndex(idx); g.computeVertexNormals(); }
+  return g;
+}
+
 /** 中心線に沿う帯。pts: [{x,z,y,nx,nz}] , 左右のオフセットと持ち上げ量 */
-function ribbon(samples, off0, off1, lift, { skirt = 0, cols = 1 } = {}) {
+function ribbon(samples, off0, off1, lift, { skirt = 0, cols = 1, rel = false } = {}) {
   const B = new Builder(); let run = 0;
   const P = (s, o, l) => { const x = s.x + s.nx * o, z = s.z + s.nz * o; return [x, (s.yAt ? s.yAt(x, z) : s.y) + l, z]; };
   for (let i = 0; i < samples.length - 1; i++) {
@@ -113,7 +161,7 @@ function ribbon(samples, off0, off1, lift, { skirt = 0, cols = 1 } = {}) {
       const t0 = k / cols, t1 = (k + 1) / cols, m = (r, t) => r[0] + 0 * t;
       const oa0 = A[0] + (C[0] - A[0]) * t0, oa1 = A[0] + (C[0] - A[0]) * t1, ob0 = A[1] + (C[1] - A[1]) * t0, ob1 = A[1] + (C[1] - A[1]) * t1;
       const p0 = P(a, oa0, lift), p1 = P(a, oa1, lift), p2 = P(b, ob1, lift), p3 = P(b, ob0, lift);
-      const up = (p1[2] - p0[2]) * (p2[0] - p0[0]) - (p1[0] - p0[0]) * (p2[2] - p0[2]) > 0, n = [0, 1, 0], U = [[oa0, run], [oa1, run], [ob1, run + len], [ob0, run + len]];
+      const up = (p1[2] - p0[2]) * (p2[0] - p0[0]) - (p1[0] - p0[0]) * (p2[2] - p0[2]) > 0, n = [0, 1, 0], ra = rel ? A[0] : 0, rb = rel ? A[1] : 0, U = [[oa0 - ra, run], [oa1 - ra, run], [ob1 - rb, run + len], [ob0 - rb, run + len]];
       if (up) { B.tri(p0, p1, p2, n, null, [U[0], U[1], U[2]]); B.tri(p0, p2, p3, n, null, [U[0], U[2], U[3]]); } else { B.tri(p0, p2, p1, n, null, [U[0], U[2], U[1]]); B.tri(p0, p3, p2, n, null, [U[0], U[3], U[2]]); }
     }
     if (skirt) for (const [o, s] of [[A, -1], [C, 1]]) {
@@ -129,27 +177,28 @@ function ribbon(samples, off0, off1, lift, { skirt = 0, cols = 1 } = {}) {
 const pathSamples = (f, a, b, step) => { const n = Math.ceil(Math.abs(b - a) / step), P = []; for (let i = 0; i <= n; i++) P.push(f(a + ((b - a) * i) / n)); return P.map((p, i) => { const q = P[Math.min(n, i + 1)], r = P[Math.max(0, i - 1)], dx = q.x - r.x, dz = q.z - r.z, l = Math.hypot(dx, dz) || 1; return { ...p, nx: dz / l, nz: -dx / l }; }); };
 
 /** 路面に貼る四角形 (標示・補修跡) */
-function patch(cx, cz, w, l, ang, lift, seg = 4, warp = 0) {
+function patch(cx, cz, w, l, ang, lift, seg = 0) {
+  seg ||= Math.max(2, Math.ceil(Math.max(w, l) / 0.3));
   const B = new Builder(), c = Math.cos(ang), s = Math.sin(ang);
-  const P = (u, v) => { const wob = warp ? (hash(Math.round(u * 40), Math.round(v * 40), cx) - 0.5) * warp : 0; const a = (u - 0.5) * w + wob, b = (v - 0.5) * l + wob, x = cx + a * c - b * s, z = cz + a * s + b * c; return [x, groundY(x, z) + lift, z]; };
+  const P = (u, v) => { const a = (u - 0.5) * w, b = (v - 0.5) * l, x = cx + a * c - b * s, z = cz + a * s + b * c; return [x, meshY(x, z) + lift, z]; };
   for (let i = 0; i < seg; i++) for (let j = 0; j < seg; j++) { const u0 = i / seg, u1 = (i + 1) / seg, v0 = j / seg, v1 = (j + 1) / seg, a = P(u0, v0), b = P(u0, v1), d = P(u1, v1), e = P(u1, v0), n = [0, 1, 0]; B.tri(a, b, d, n, null, [[u0, 1 - v0], [u0, 1 - v1], [u1, 1 - v1]]); B.tri(a, d, e, n, null, [[u0, 1 - v0], [u1, 1 - v1], [u1, 1 - v0]]); }
   return B.geometry();
 }
 
 function markings() {
-  const g = [], yel = [], L = 0.028;
-  const line = (f, a, b, off, w, arr = g) => arr.push(ribbon(pathSamples(f, a, b, 2), off - w / 2, off + w / 2, L));
-  const R = (x) => ({ x, z: r134Z(x), yAt: groundY }), H = (z) => ({ x: roadX(z), z, yAt: groundY });
+  const g = [], yel = [], L = 0.007;
+  const line = (f, a, b, off, w, arr = g) => arr.push(ribbon(pathSamples(f, a, b, f === H ? 0.5 : 1), off - w / 2, off + w / 2, f === R ? L + 0.012 : L));
+  const R = (x) => ({ x, z: r134Z(x), yAt: meshY }), H = (z) => ({ x: roadX(z), z, yAt: meshY });
   const nI = (x) => Math.abs(x) < 9;
   // 国道: 外側線、中央線 (交差点の前後は黄色実線、離れて白破線)
   for (const s of [-1, 1]) for (const [a, b] of [[-420, -8.5], [8.5, 420]]) line(R, a, b, s * 3.5, 0.15);
   for (const [a, b] of [[-46, -9], [9, 46]]) line(R, a, b, 0, 0.15, yel);
   for (let x = -420; x < 420; x += 10) if (Math.abs(x + 2.5) > 48) line(R, x, x + 5, 0, 0.15);
   // 停止線
-  g.push(patch(-9.4, r134Z(-9.4) - 1.75, 0.45, 3.2, 0, L), patch(9.4, r134Z(9.4) + 1.75, 0.45, 3.2, 0, L));
+  g.push(patch(-9.4, r134Z(-9.4) - 1.75, 0.45, 3.2, 0, L + 0.012), patch(9.4, r134Z(9.4) + 1.75, 0.45, 3.2, 0, L + 0.012));
   // 国道の横断歩道 (西側) と、坂下の横断歩道
-  for (let i = 0; i < 9; i++) g.push(patch(-12.4, r134Z(-12.4) - 4 + i, 3.0, 0.48, 0, L, 2));
-  for (let i = 0; i < 8; i++) g.push(patch(roadX(-9.2) - 3.65 + i * 1.04, -9.2, 0.5, 2.6, 0.02, L, 3));
+  for (let i = 0; i < 9; i++) g.push(patch(-12.4, r134Z(-12.4) - 4 + i, 3.0, 0.48, 0, L + 0.012));
+  for (let i = 0; i < 8; i++) g.push(patch(roadX(-9.2) - 3.65 + i * 1.04, -9.2, 0.5, 2.6, 0.02, L));
   g.push(patch(roadX(-6.4) + 1.9, -6.4, 3.8, 0.42, 0, L));
   // 坂の外側線・中央線
   line(H, -13, -58, 3.55, 0.12); line(H, -13, -25.5, -3.55, 0.12); line(H, -62, -190, 2.75, 0.12); line(H, -56, -190, -2.75, 0.12);
@@ -157,55 +206,43 @@ function markings() {
 }
 function textAtlas(draw, w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.clearRect(0, 0, w, h); x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle'; draw(x); const t = new THREE.CanvasTexture(c); t.anisotropy = 8; return t; }
 
-function markMaterial(mats, tint) {
-  const m = mats.world('asphalt', { tint: 0xffffff, macro: 0.2 }).clone(); const s = mats.set('asphalt');
-  const p = positionWorld.xz, wear = vnoise(p.mul(1.3)).mul(0.5).add(vnoise(p.mul(6)).mul(0.3)).add(texture(s.color, p.mul(0.31)).a.mul(0.45));
-  m.colorNode = tint.mul(vnoise(p.mul(0.8)).mul(0.3).add(0.66)).mul(mix(float(0.8), float(1), texture(s.color, p.mul(0.31)).a)); m.roughnessNode = float(0.72); m.aoNode = null;
-  m.opacityNode = smoothstep(0.98, 0.84, wear); m.alphaTest = 0.45; m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = -2; m.name = 'mark';
-  return m;
-}
+/** 車輪の通り道を知るための、坂の中心からの距離を標示の頂点へ入れる */
+const withSurf = (g) => { const p = g.attributes.position, a = new Float32Array(p.count); for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); a[i] = z < -3 ? x - roadX(z) : (z - r134Z(x)) * 1.08; } g.setAttribute('surf', new THREE.BufferAttribute(a, 1)); return g; };
 
 export async function create(ctx) {
   const { mats } = ctx, object = new THREE.Group(); object.name = 'terrain';
   const add = (geo, mat, { cast = false, receive = true, name = '' } = {}) => { const m = new THREE.Mesh(geo, mat); m.castShadow = cast; m.receiveShadow = receive; m.matrixAutoUpdate = false; m.name = name; object.add(m); return m; };
   const G = buildGround(), W = buildWalls(G.cuts);
-  add(G.inside, mats.world('asphalt', { macro: 0.7, tint: 0xd8d6d2 }), { name: '通路' });
+  add(G.inside, groundMaterial(mats, true), { name: '通路' }); add(G.ringed, groundMaterial(mats), { name: '輪止め舗装' });
   const px = positionWorld.xz, big = vnoise(px.mul(0.045)).mul(0.6).add(vnoise(px.mul(0.19).add(7)).mul(0.4)); // 日当たりと刈り込みによる草の濃淡
   add(G.terrace, mats.world('soil', { macro: 0.8, tint: mix(vec3(0.52, 0.66, 0.50), vec3(1.05, 0.98, 0.80), smoothstep(0.28, 0.74, big)) }), { cast: true, name: '宅地' });
-  add(G.beach, mats.world('sand', { macro: 0.55, wetNode: shoreWetness(positionWorld) }), { name: '砂浜' });
-  add(W.rock, mats.world('rock', { macro: 0.6, vertexTint: true }), { cast: true, name: '岩壁' });
+  add(G.beach, beachMaterial(mats, shoreWetness(positionWorld), shoreDistance(positionWorld.xz)), { name: '砂浜' });
+  add(buildCliff(ctx.quality.detail), cliffMaterial(mats), { cast: true, name: '岩壁' });
   add(W.blockWall, mats.world('blockWall', { macro: 0.7, vertexTint: true }), { cast: true, name: '間知積み' });
   add(W.concreteWall, mats.world('concreteWall', { macro: 0.7, vertexTint: true }), { cast: true, name: '擁壁' });
   add(W.curb, mats.world('concrete', { macro: 0.6, vertexTint: true, tint: 0xcfccc4 }), { cast: true, name: '笠石' });
 
   // 国道の舗装 (坂道より新しく黒い)、海側歩道、坂の歩道と側溝
   const R = (x) => ({ x, z: r134Z(x), yAt: groundY }), H = (z) => ({ x: roadX(z), z, yAt: groundY });
-  add(ribbon(pathSamples(R, -440, 440, 2), -R134_HALF_WIDTH + 0.35, R134_HALF_WIDTH, 0.012, { cols: 6 }), mats.world('asphalt', { macro: 0.55, tint: 0x9c9da0, rough: 0.97 }), { name: '国道' });
-  const conc = mats.world('concrete', { macro: 0.7, tint: 0xa9acab });
+  add(ribbon(pathSamples(R, -440, 440, 2), -R134_HALF_WIDTH + 0.35, R134_HALF_WIDTH, 0.012, { cols: 6 }), highwayMaterial(mats), { name: '国道' });
+  const conc = sidewalkMaterial(mats);
   const paved = [
     // 海側歩道 (階段の降り口まで連続)
-    ribbon(pathSamples((x) => ({ x, z: r134Z(x) - 0, yAt: groundY }), -440, -14.6, 2), -(R134_HALF_WIDTH), -(R134_HALF_WIDTH + SEAWALK_WIDTH - 0.42), 0.14, { skirt: 0.2, cols: 2 }),
-    ribbon(pathSamples(R, -10.2, 440, 2), -(R134_HALF_WIDTH), -(R134_HALF_WIDTH + SEAWALK_WIDTH - 0.42), 0.14, { skirt: 0.2, cols: 2 }),
+    ribbon(pathSamples((x) => ({ x, z: r134Z(x) - 0, yAt: groundY }), -440, -14.6, 2), -(R134_HALF_WIDTH), -(R134_HALF_WIDTH + SEAWALK_WIDTH - 0.42), 0.14, { skirt: 0.2, cols: 2, rel: true }),
+    ribbon(pathSamples(R, -10.2, 440, 2), -(R134_HALF_WIDTH), -(R134_HALF_WIDTH + SEAWALK_WIDTH - 0.42), 0.14, { skirt: 0.2, cols: 2, rel: true }),
     // 坂の西側歩道
-    ribbon(pathSamples(H, -12.2, -190, 1.2), (s) => (roadHalfWidth(s.z) + 0.02), (s) => (roadHalfWidth(s.z) + westWalkWidth(s.z) - 0.02), 0.13, { skirt: 0.2, cols: 2 }),
+    ribbon(pathSamples(H, -12.2, -190, 1.2), (s) => (roadHalfWidth(s.z) + 0.02), (s) => (roadHalfWidth(s.z) + westWalkWidth(s.z) - 0.02), 0.13, { skirt: 0.2, cols: 2, rel: true }),
     // 東縁の L 形側溝
-    ribbon(pathSamples(H, -19.5, -27.5, 1), (s) => -(roadHalfWidth(s.z) + 0.5), (s) => -(roadHalfWidth(s.z) - 0.05), 0.018),
-    ribbon(pathSamples(H, -47, -190, 1.5), (s) => -(roadHalfWidth(s.z) + 0.5), (s) => -(roadHalfWidth(s.z) - 0.05), 0.018),
+    ribbon(pathSamples(H, -19.5, -27.5, 1), (s) => -(roadHalfWidth(s.z) + 0.5), (s) => -(roadHalfWidth(s.z) - 0.05), 0.022, { rel: true }),
+    ribbon(pathSamples(H, -47, -190, 1.5), (s) => -(roadHalfWidth(s.z) + 0.5), (s) => -(roadHalfWidth(s.z) - 0.05), 0.022, { rel: true }),
   ];
   add(mergeGeometries(paved), conc, { name: '歩道' });
-  // 滑り止めの輪が並ぶコンクリート舗装: 脇道と、坂の急な区間
-  let sideStart = 0; while (sideStart < 4) { const i = Math.floor(sideStart), f = sideStart - i, a = SIDE_ROAD[i], b = SIDE_ROAD[i + 1]; if (sdHill(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f) > 0.1) break; sideStart += 0.02; } // 坂の路面へ食い込ませない
-  const side = pathSamples((t) => { const n = SIDE_ROAD.length - 1, i = Math.min(n - 1, Math.floor(t)), f = t - i, a = SIDE_ROAD[i], b = SIDE_ROAD[i + 1]; return { x: a[0] + (b[0] - a[0]) * f, z: a[1] + (b[1] - a[1]) * f, yAt: groundY }; }, sideStart, 9, 0.05);
-  add(mergeGeometries([ribbon(side, -SIDE_ROAD_HALF + 0.05, SIDE_ROAD_HALF - 0.05, 0.016, { cols: 6 }), ribbon(pathSamples(H, -52, -118, 1), (s) => -(roadHalfWidth(s.z) - 0.06), (s) => roadHalfWidth(s.z) - 0.02, 0.014, { cols: 6 })]), mats.world('ringConcrete', { macro: 0.7, tint: 0xd6d2c6 }), { name: '輪止め舗装' });
-  // 舗装の継ぎ目と補修跡
-  const patches = [[-2.6, -19, 2.2, 3.4, 0.1], [1.4, -14.4, 1.3, 2.1, -0.05], [-5.4, -33, 2.4, 4.6, 0.25], [0.7, 7.3, 3.2, 1.4, 0.02], [-26, 12.6, 6, 2.6, 0.02], [34, 8.3, 8, 2.8, -0.02], [-3.3, -27, 1.2, 5.5, 0.16]].map((p) => patch(...p, 0.010, 6, 0.06));
-  add(mergeGeometries(patches), mats.world('asphalt', { macro: 0.5, tint: 0xb4b3b0 }), { name: '補修跡' });
   // 公園の土と芝
   const pk = new THREE.PlaneGeometry(PARK.x1 - PARK.x0 - 0.5, PARK.z1 - PARK.z0 - 0.5, 1, 1).rotateX(-Math.PI / 2).translate((PARK.x0 + PARK.x1) / 2, PARK.y + 0.02, (PARK.z0 + PARK.z1) / 2);
   add(pk, mats.world('soil', { macro: 0.9, scale: 0.8 }), { name: '公園' });
 
-  const M = markings(), white = markMaterial(mats, vec3(0.74, 0.735, 0.70)), yellow = markMaterial(mats, vec3(0.70, 0.43, 0.05));
-  add(M.white, white, { name: '白線' }); add(M.yellow, yellow, { name: '黄線' });
+  const M = markings(), PAINT = vec3(0.60, 0.595, 0.565);
+  add(withSurf(M.white), paintMaterial(mats, PAINT), { name: '白線' }); add(withSurf(M.yellow), paintMaterial(mats, vec3(0.60, 0.36, 0.05)), { name: '黄線' });
   // 路面文字と矢印
   const tex = textAtlas((c) => {
     c.save(); c.scale(1, 2.1); c.font = '900 118px "Hiragino Sans","Noto Sans JP",sans-serif'; ['止', 'ま', 'れ'].forEach((t, i) => c.fillText(t, 128, 62 + i * 118)); c.restore();
@@ -213,9 +250,9 @@ export async function create(ctx) {
     for (const s of [-1, 1]) { c.beginPath(); c.moveTo(0, 470); c.quadraticCurveTo(0, 300, s * 52, 250); c.stroke(); c.beginPath(); c.moveTo(s * 112, 190); c.lineTo(s * 88, 330); c.lineTo(s * 22, 215); c.fill(); }
     c.restore();
   }, 512, 768);
-  const tm = markMaterial(mats, vec3(0.74, 0.735, 0.70)); tm.opacityNode = tm.opacityNode.mul(texture(tex, uv()).a);
+  const tm = paintMaterial(mats, PAINT, texture(tex, uv()).a);
   const half = (g, u0) => { const a = g.attributes.uv; for (let i = 0; i < a.count; i++) a.setX(i, u0 + a.getX(i) * 0.5); return g; };
-  add(mergeGeometries([half(patch(roadX(-14.6) + 1.95, -14.6, 1.7, 5.0, Math.PI - 0.03, 0.03, 8), 0), half(patch(roadX(-22) + 1.7, -22, 1.5, 4.4, Math.PI - 0.08, 0.03, 8), 0.5)]), tm, { name: '路面文字' });
+  add(withSurf(mergeGeometries([half(patch(roadX(-14.6) + 1.95, -14.6, 1.7, 5.0, Math.PI - 0.03, 0.007), 0), half(patch(roadX(-22) + 1.7, -22, 1.5, 4.4, Math.PI - 0.08, 0.007), 0.5)])), tm, { name: '路面文字' });
 
   // 砂浜への階段
   const st = [], n = 34, zc = seawallZ(16) + STAIRS.width / 2;

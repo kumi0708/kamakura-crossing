@@ -59,7 +59,6 @@ function paintMaterial(mats) {
   // 図版と違い、模様の向きは周長 q.x と高さ q.y を使う
   const qr = select(n.y.greaterThan(0.72), p.xz.mul(vec2(1, 1.3)), q);
   const hA = texture(T.color, qr.mul(0.61)).a, hB = texture(T.color, qr.mul(vec2(2.3, 2.1)).add(0.37)).a, big = vnoise(q.mul(vec2(0.83, 1.7)).add(sign(p.x).mul(13.1)).add(sign(p.z).mul(5.7))), hC = texture(T.color, q.mul(vec2(3.1, 0.16)).add(0.11)).a;
-  const cA = smoothstep(0.36, 0.64, hA), cB = smoothstep(0.38, 0.66, hB);
   const front = smoothstep(11.45, 11.7, ax);
   const band = float(1.700).sub(smoothstep(1.17, 0.02, az).mul(front).mul(0.30));   // 朱帯は妻面で波の谷のように下がる
   const d = y.sub(band), w = max(fwidth(d), 0.0007), wy = max(fwidth(y), 0.0007);
@@ -68,33 +67,33 @@ function paintMaterial(mats) {
   let c = mix(lin(LIVERY.body), lin(LIVERY.line), above(-0.092).mul(above(-0.080).oneMinus()));
   c = mix(c, lin(LIVERY.band), above(-0.056)); c = mix(c, lin(LIVERY.cream), above(0)); c = mix(c, lin(LIVERY.body), roofG);
   // 退色: 日の当たる肩と隅ほど白っぽい
-  const corner = smoothstep(0.18, 0.62, abs(n.x.mul(n.z)).mul(2)), chalk = clamp(cA.mul(0.30).add(corner.mul(0.26)).add(smoothstep(0.1, 0.8, n.y).mul(0.30)), 0, 0.7);
+  const corner = smoothstep(0.18, 0.62, abs(n.x.mul(n.z)).mul(2)), chalk = clamp(big.mul(0.07).add(corner.mul(0.14)).add(smoothstep(0.1, 0.8, n.y).mul(0.30)), 0, 0.5);
   const lum = dot(c, vec3(0.25, 0.6, 0.15)); c = mix(c, mix(vec3(lum), c, 0.72).mul(1.16).add(0.018), chalk);
-  c = c.mul(hB.mul(0.24).add(0.88));
+  c = c.mul(big.mul(0.07).add(hB.mul(0.03)).add(0.95));
   // 屋根布: 灰褐色、しわと煤
   const cloth = lin(LIVERY.roof).mul(hA.mul(0.7).add(0.62)).mul(mix(float(0.72), float(1), smoothstep(0.1, 0.5, az)));
   c = mix(c, cloth, canvas);
   // 雨だれ: 窓下と雨樋下から細く垂れる
-  const streak = smoothstep(0.47, 0.70, hC), from = smoothstep(0.95, 1.70, y).mul(step(y, 1.725)).mul(0.55).add(smoothstep(2.25, 2.80, y).mul(step(y, 2.80)).mul(0.42)).add(smoothstep(3.0, 2.86, y).mul(step(2.86, y)).mul(0.4));
+  const streak = smoothstep(0.50, 0.74, hC).mul(0.62), from = smoothstep(0.95, 1.70, y).mul(step(y, 1.725)).mul(0.55).add(smoothstep(2.25, 2.80, y).mul(step(y, 2.80)).mul(0.42)).add(smoothstep(3.0, 2.86, y).mul(step(2.86, y)).mul(0.4));
   const st = streak.mul(from).toVar(); c = mix(c, c.mul(vec3(0.46, 0.43, 0.37)), st);
   // 裾の埃と鉄粉
-  const dust = clamp(smoothstep(1.34, 0.80, y).mul(hA.mul(0.62).add(big.mul(0.26))).add(smoothstep(0.96, 0.78, y).mul(0.30)), 0, 0.78).toVar();
-  c = mix(c, vec3(0.128, 0.104, 0.080).mul(hB.mul(0.8).add(0.6)), dust);
+  const dust = clamp(smoothstep(1.22, 0.78, y).mul(hC.mul(0.16).add(big.mul(0.16)).add(0.06)).add(smoothstep(0.93, 0.78, y).mul(hB.mul(0.25).add(0.18))), 0, 0.6).toVar();
+  c = mix(c, vec3(0.128, 0.104, 0.080).mul(hB.mul(0.3).add(0.85)), dust);
   // 錆: 継ぎ目・裾・雨樋の際に点々と
   const lowSeam = smoothstep(0.022, 0.0, seam(ax)).mul(sideness).mul(smoothstep(1.62, 0.95, y)), sill = smoothstep(0.90, 0.775, y), gut = smoothstep(0.02, 0, abs(y.sub(2.803))).mul(0.55), belt = smoothstep(0.012, 0, abs(y.sub(1.721))).mul(0.5);
   const edge = max(max(lowSeam, sill), max(gut, belt));
-  const rust = smoothstep(0.66, 0.76, hB.mul(0.62).add(big.mul(0.34)).add(edge.mul(0.16))).mul(edge.mul(0.85).add(0.05)).mul(canvas.oneMinus()).toVar();
+  const rust = smoothstep(0.72, 0.80, hB.mul(0.62).add(big.mul(0.34)).add(edge.mul(0.16))).mul(edge.mul(0.85).add(0.05)).mul(canvas.oneMinus()).toVar();
   c = mix(c, vec3(0.110, 0.052, 0.027).mul(hB.add(0.5)), rust);
   // 板の継ぎ目の影
   c = c.mul(smoothstep(0.0035, 0.0, seam(ax)).mul(sideness).mul(step(y, 1.72)).mul(0.6).oneMinus());
   const matte = clamp(dust.mul(1.1).add(rust).add(canvas), 0, 1);
   m.colorNode = c; m.metalnessNode = float(0);
-  m.roughnessNode = clamp(float(0.36).add(chalk.mul(0.26)).add(st.mul(0.25)).add(matte.mul(0.5)), 0.05, 0.96);
+  m.roughnessNode = clamp(float(0.32).add(chalk.mul(0.26)).add(st.mul(0.25)).add(matte.mul(0.5)), 0.05, 0.96);
   m.clearcoatNode = matte.oneMinus().mul(0.85).mul(chalk.mul(-0.55).add(1)); m.clearcoatRoughnessNode = clamp(float(0.07).add(chalk.mul(0.28)).add(st.mul(0.4)).add(hA.mul(0.05)), 0.04, 0.8);
   // 凹凸: 板のうねり、鋲、継ぎ目。遠くでは消してちらつきを防ぐ
   const nrm = Fn(() => {
     const px = max(fwidth(q.x), fwidth(q.y)), near = smoothstep(0.010, 0.003, px);
-    const wob = texture(T.surface, q.mul(0.33)).rg.mul(2).sub(1).mul(0.055).add(texture(T.surface, q.mul(1.7)).rg.mul(2).sub(1).mul(0.045));
+    const wob = texture(T.surface, q.mul(0.33)).rg.mul(2).sub(1).mul(0.022).add(texture(T.surface, q.mul(1.7)).rg.mul(2).sub(1).mul(0.012));
     const g = wob.toVar(), flat = smoothstep(0.985, 0.999, max(abs(n.z), length(n.xz)));
     const sgn = sign(p.x).negate();
     const rivet = (yc, pitch, r) => { const v = vec2(fract(q.x.div(pitch)).sub(0.5).mul(pitch), y.sub(yc)); return v.div(r).mul(step(length(v), r)).mul(vec2(sgn, 1)).mul(1.1); };

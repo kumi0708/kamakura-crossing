@@ -15,4 +15,6 @@ export const U = {
   /** 風 (XZ 方向 m/s 相当, 突風込みの強さ) */
   wind: uniform(new Vector3(-0.35, 0, -0.94)),
   windPower: uniform(1),
+  /** 少ない画素で描く分、模様は出力解像度に見合う細かさで読む (ミップの偏り) */
+  mipBias: uniform(-0.6),
 };

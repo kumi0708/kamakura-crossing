@@ -331,15 +331,16 @@ export async function create({ mats, U, quality }) {
     for (let i = 0; i < n; i++) {
       let x, d;
       for (let k = 0; k < 40; k++) {
-        x = dir * (HW + 0.04 + 45.4 * Math.pow(rnd(), 1.55)); d = -2.45 + rnd() * 5.1;
+        x = dir * (HW + 0.04 + 45.4 * Math.pow(rnd(), 1.55)); d = -2.45 + rnd() * 5.5;
         if (Math.abs(Math.abs(d) - RAIL_OFFSET) < 0.085) continue;
         const f = Math.abs(((Math.abs(x) / SLEEPER_PITCH) % 1) - 0.5) * SLEEPER_PITCH;           // 枕木中心から 0.31-f
         if (Math.abs(d) < 1.06 && 0.31 - f < 0.115 && rnd() < 0.93) continue;
-        if (Math.abs(d) > 1.9 && rnd() < (Math.abs(d) - 1.9) * 0.9) continue;
+        if (d < -1.9 && rnd() < (-d - 1.9) * 0.9) continue;
+        if (d > 2.62 && rnd() < 0.45 + (d - 2.62) * 1.3) continue; // 路肩へこぼれた石は、縁から離れるほどまばら
         break;
       }
       const w = trackPoint(x, d), sz = 0.032 + rnd() * rnd() * 0.04;
-      im.setMatrixAt(i, mat4.compose(pos.set(w.x, bedY(d) + bump(x, d) + sz * 0.1, w.z), q.setFromEuler(e.set((rnd() - 0.5) * 1.3, rnd() * 6.3, (rnd() - 0.5) * 1.3)), scl.set(sz * (0.8 + rnd() * 0.7), sz * (0.7 + rnd() * 0.4), sz * (0.8 + rnd() * 0.6))));
+      im.setMatrixAt(i, mat4.compose(pos.set(w.x, (d > 2.5 ? groundY(w.x, w.z) + 0.004 : bedY(d) + bump(x, d)) + sz * 0.1, w.z), q.setFromEuler(e.set((rnd() - 0.5) * 1.3, rnd() * 6.3, (rnd() - 0.5) * 1.3)), scl.set(sz * (0.8 + rnd() * 0.7), sz * (0.7 + rnd() * 0.4), sz * (0.8 + rnd() * 0.6))));
       const t = rnd(), g = 0.17 + t * t * 0.29, [r1, g1, b1] = bedTint(x, d), warm = rnd() < 0.16 ? 0.72 : 1;
       col.setRGB(g * 1.08 * r1, g * 0.955 * g1 * (warm < 1 ? 0.8 : 1), g * 0.8 * b1 * warm); im.setColorAt(i, col);
     }

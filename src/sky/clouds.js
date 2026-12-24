@@ -11,6 +11,7 @@ import { Data3DTexture, RGBAFormat, UnsignedByteType, HalfFloatType, LinearFilte
 import { Fn, Loop, If, Break, float, int, vec2, vec3, vec4, uv, uniform, texture, texture3D, sqrt, exp, max, min, dot, sin, cos, abs, clamp, pow, mix, smoothstep, fract, asin, atan, screenCoordinate, step } from 'three/tsl';
 import { U } from '../core/context.js';
 import { interleaved } from '../core/tslutil.js';
+import { vnoise } from '../materials/noise.js';
 
 /** R: Perlin-Worley, G: 高周波 Worley fbm, B: Perlin fbm (低周波) */
 function buildNoise(N = 64) {
@@ -134,6 +135,13 @@ export class Clouds {
     this._strip(this.urgent ? 8 : 1);
     if (this.cursor >= this.strips && this.fade.value >= (this.urgent ? 0.6 : 1)) { this._publish(this.urgent ? 0.3 : 3.5); this.urgent = moving; this._begin(tod, time); }
     else if (this.cursor >= this.strips) this.cursor = this.strips - 1;
+  }
+  /** 画面へ描く雲。パノラマの画素より細かい所は、輪郭をノイズでほつれさせて補う */
+  crisp(dir) {
+    const p = cloudUV(dir).toVar(), q = p.mul(vec2(this.w, this.h)), n = vec2(vnoise(q.mul(0.23)).mul(0.6).add(vnoise(q.mul(0.61)).mul(0.4)), vnoise(q.mul(0.23).add(71)).mul(0.6).add(vnoise(q.mul(0.61).add(37)).mul(0.4))).sub(0.5).toVar();
+    const o = p.add(n.mul(vec2(5.2 / this.w, 4.4 / this.h))), k = mix(this.texA.sample(o).level(0), this.texB.sample(o).level(0), this.fade).mul(step(0, dir.y)).toVar();
+    const edge = k.a.mul(k.a.oneMinus()).mul(4), a = smoothstep(0.03, 0.94, k.a.add(n.x.add(n.y).mul(edge).mul(0.32)));
+    return k.mul(a.div(max(k.a, 1e-3)));
   }
   /** 雲の 4 成分を取り出す */
   sample(dir, level = null) { const p = cloudUV(dir), l = level ?? float(0); return mix(this.texA.sample(p).level(l), this.texB.sample(p).level(l), this.fade).mul(step(0, dir.y)); }

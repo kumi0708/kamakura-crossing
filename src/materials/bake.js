@@ -35,7 +35,8 @@ export function bakeNode(renderer, node, { size = 512, type = UnsignedByteType, 
  * @param {object} def
  *  height(uv)->float 0..1, color(uv,h)->vec3 線形, rough(uv,h)->float, ao?(uv,h)->float, strength 法線の強さ
  */
-export function bakeSurface(renderer, def, size = 1024) {
+export function bakeSurface(renderer, def, base = 1024) {
+  const size = base * (def.size ?? 1); // 目の細かい素材だけ大きく焼く
   const hrt = bakeNode(renderer, Fn(() => vec4(vec3(clamp(def.height(uv()), 0, 1)), 1))(), { size, type: HalfFloatType, mip: false });
   const H = texture(hrt.texture), e = 1 / size;
   const color = bakeNode(renderer, Fn(() => {
@@ -49,7 +50,7 @@ export function bakeSurface(renderer, def, size = 1024) {
     const s = (def.strength ?? 1) * size / 512 * 4;
     const n = normalize(vec3(hx.mul(-s), hy.mul(-s), 1));
     // 周囲より低い点を暗くする簡易的な空洞遮蔽
-    let blur = float(0); const r = 6 / size;
+    let blur = float(0); const r = 6 / base;
     for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1], [.7, .7], [-.7, .7], [.7, -.7], [-.7, -.7]]) blur = blur.add(H.sample(p.add(vec2(x * r, y * r))).r);
     const cavity = clamp(float(1).sub(max(blur.div(8).sub(h), 0).mul((def.cavity ?? 1.6))), 0.25, 1);
     return vec4(n.xy.mul(0.5).add(0.5), clamp(def.rough(p, h), 0.03, 1), def.ao ? def.ao(p, h).mul(cavity) : cavity);

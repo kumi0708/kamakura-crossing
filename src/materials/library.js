@@ -11,8 +11,11 @@ import {
   Fn, float, vec2, vec3, vec4, uv, mix, smoothstep, step, abs, sin, cos, fract, floor, max, min, clamp, length, pow, texture, positionWorld, normalWorldGeometry,
   cameraViewMatrix, normalize, color as colorNode, attribute, transformNormalToView, dot, mod, faceDirection, uniform,
 } from 'three/tsl';
+import { U } from '../core/context.js';
+import { pickLayer } from '../core/tslutil.js';
 import { bakeSurface } from './bake.js';
-import { pnoise, pfbm, pworley, vnoise, hash21, ridged } from './noise.js';
+import { pnoise, pfbm, pworley, pfacet, pridge, vnoise, hash21, ridged } from './noise.js';
+import { groundAt } from '../world/groundMap.js';
 
 const C = (r, g, b) => vec3(r, g, b);
 /** ひびの入る範囲を限り、途中で消える自然な走り方にする */
@@ -25,43 +28,51 @@ const cracks = (p, f, w, seed = 0) => {
 };
 
 /** 表面定義。実寸の目安は tile (m) */
+/** 砕石の並び → [大きい石, 小石, 割れ面] */
+const gravel = (p) => { const q = p.add(vec2(pnoise(p.mul(60), float(60)), pnoise(p.mul(60).add(7), float(60))).sub(0.5).mul(0.012)); return [pworley(q.mul(26), float(26)), pworley(q.mul(58).add(0.5), float(58)), pfacet(p.mul(52), float(52))]; };
 const DEFS = {
-  asphalt: { tile: 3.2, strength: 0.55, cavity: 2.2,
-    height: (p) => { const a = pworley(p.mul(150), float(150)), b = pworley(p.mul(74), float(74)); return float(0.55).sub(a.x.mul(0.34)).add(b.z.mul(0.14)).add(pfbm(p, 6, 4).mul(0.26)).sub(cracks(p, 2, 0.013).mul(crackMask(p)).mul(0.4)); },
-    color: (p, h) => { const g = pworley(p.mul(150), float(150)).z; const m = pfbm(p, 3, 5, 0.55, 3); const base = mix(C(.075, .076, .078), C(.15, .147, .14), m); return base.mul(g.mul(0.55).add(0.72)).add(step(0.94, g).mul(0.09)).mul(cracks(p, 2, 0.016).mul(crackMask(p)).mul(-0.55).add(1)); },
-    rough: (p, h) => float(0.93).sub(pfbm(p, 5, 3, 0.5, 9).mul(0.14)) },
+  asphalt: { tile: 2.7, strength: 0.24, cavity: 1.1, size: 2, // 骨材は 6〜12 mm の角張った砕石。頭は車に磨かれて平ら
+    height: (p) => { const q = p.add(vec2(pnoise(p.mul(460), float(460)), pnoise(p.mul(460).add(9), float(460))).sub(0.5).mul(0.0008)), a = pworley(q.mul(420), float(420)), b = pworley(q.mul(190), float(190)); return float(0.36).add(smoothstep(0.02, 0.30, a.y.sub(a.x)).mul(a.z.mul(0.20).add(0.02))).add(smoothstep(0.06, 0.20, b.y.sub(b.x)).mul(step(0.70, b.z)).mul(0.12)).add(pfbm(p, 60, 3).mul(0.12)).add(pfbm(p, 6, 3).mul(0.14)); },
+    color: (p, h) => {
+      const q = p.add(vec2(pnoise(p.mul(460), float(460)), pnoise(p.mul(460).add(9), float(460))).sub(0.5).mul(0.0008)), a = pworley(q.mul(420), float(420)), b = pworley(q.mul(190), float(190)), m = pfbm(p, 3, 5, 0.55, 3), t = a.z, g = pfbm(p, 90, 3, 0.6, 5);
+      const stone = mix(mix(C(.070, .070, .070), C(.146, .144, .140), t.mul(t)), C(.122, .113, .100), step(0.88, fract(t.mul(7.3)))), tar = mix(C(.066, .066, .067), C(.092, .091, .089), m);
+      const c = mix(tar, stone, smoothstep(0.0, 0.26, a.y.sub(a.x)).mul(0.80)); return mix(c, mix(C(.095, .095, .095), C(.172, .169, .163), fract(b.z.mul(9.1))), smoothstep(0.05, 0.16, b.y.sub(b.x)).mul(step(0.70, b.z)).mul(0.58)).mul(m.mul(0.30).add(0.80)).mul(g.mul(0.5).add(0.76)); },
+    rough: (p, h) => float(0.95).sub(smoothstep(0.42, 0.7, h).mul(0.15)) },
   concrete: { tile: 3, strength: 0.4,
-    height: (p) => pfbm(p, 8, 6, 0.55).mul(0.5).add(0.35).sub(smoothstep(0.34, 0.1, pworley(p.mul(46), float(46)).x).mul(step(0.8, pworley(p.mul(46), float(46)).z)).mul(0.35)).sub(cracks(p, 2, 0.012, 4).mul(0.3)),
-    color: (p, h) => { const m = pfbm(p, 3, 6, 0.55, 1), d = pfbm(p, 12, 4, 0.6, 6); return mix(C(.30, .29, .265), C(.52, .505, .47), m).mul(d.mul(0.35).add(0.8)).mul(cracks(p, 2, 0.016, 4).mul(-0.5).add(1)); },
+    height: (p) => pfbm(p, 8, 6, 0.55).mul(0.5).add(0.35).add(pfbm(p, 90, 3, 0.6, 7).mul(0.10)).sub(smoothstep(0.30, 0.12, pworley(p.mul(150), float(150)).x).mul(step(0.93, pworley(p.mul(150), float(150)).z)).mul(0.09)).sub(cracks(p, 2, 0.007, 4).mul(crackMask(p)).mul(0.22)),
+    color: (p, h) => { const m = pfbm(p, 3, 6, 0.55, 1), d = pfbm(p, 12, 4, 0.6, 6); return mix(C(.30, .29, .265), C(.52, .505, .47), m).mul(d.mul(0.35).add(0.8)).mul(pfbm(p, 70, 4, 0.6, 9).mul(0.30).add(0.85)).mul(cracks(p, 2, 0.009, 4).mul(crackMask(p)).mul(-0.5).add(1)); },
     rough: (p) => pfbm(p, 10, 4, 0.5, 2).mul(0.2).add(0.74) },
   concreteWall: { tile: 5, strength: 0.42,
     height: (p) => { const seam = max(smoothstep(0.006, 0, abs(fract(p.x.mul(3)).sub(0.5)).sub(0.494).abs()), smoothstep(0.008, 0, abs(fract(p.y.mul(5)).sub(0.5)).sub(0.492).abs())); const tie = smoothstep(0.03, 0.02, length(fract(p.mul(vec2(6, 5))).sub(0.5).mul(vec2(1, 1.2)))); return pfbm(p, 9, 5, 0.55).mul(0.36).add(0.46).sub(seam.mul(0.24)).sub(tie.mul(0.3)); },
     color: (p, h) => { const m = pfbm(p, 3, 6, 0.55, 8); const streak = pnoise(vec2(p.x.mul(64), p.y.mul(2)), float(64)).mul(pnoise(vec2(p.x.mul(16), p.y.mul(3)), float(16))); const moss = smoothstep(0.56, 0.8, pfbm(p, 5, 5, 0.6, 12)); return mix(mix(C(.27, .26, .235), C(.50, .485, .445), m), C(.10, .10, .085), streak.mul(0.75)).mul(mix(vec3(1), C(.62, .72, .5), moss.mul(0.6))); },
     rough: (p) => pfbm(p, 8, 4).mul(0.18).add(0.77) },
-  ringConcrete: { tile: 2.4, strength: 0.7,
-    height: (p) => { const g = p.mul(vec2(6, 8)); const row = floor(g.y); const q = vec2(g.x.add(mod(row, 2).mul(0.5)), g.y); const c = fract(q).sub(0.5).mul(vec2(1.0, 0.75)); const r = length(c); const ring = smoothstep(0.045, 0.02, abs(r.sub(0.21))); return pfbm(p, 12, 5).mul(0.22).add(0.6).sub(ring.mul(0.42)); },
-    color: (p, h) => mix(C(.33, .32, .29), C(.56, .54, .50), pfbm(p, 4, 6, 0.55, 3)).mul(smoothstep(0.24, 0.55, h).mul(0.5).add(0.5)),
-    rough: (p) => pfbm(p, 9, 4).mul(0.16).add(0.78) },
+  ringConcrete: { tile: 2.4, strength: 0.5, cavity: 2.2, size: 2,
+    height: (p) => { const g = p.mul(vec2(8, 10)), row = floor(g.y), q = vec2(g.x.add(mod(row, 2).mul(0.5)), g.y), r = length(fract(q).sub(0.5).mul(vec2(1.0, 0.8))), ring = smoothstep(0.075, 0.035, abs(r.sub(0.235))); return pfbm(p, 12, 5).mul(0.20).add(pfbm(p, 70, 2).mul(0.08)).add(0.60).sub(ring.mul(0.36)); },
+    color: (p, h) => { const m = pfbm(p, 4, 6, 0.55, 3), g = pfbm(p, 60, 3, 0.6, 8); return mix(C(.235, .228, .208), C(.40, .388, .355), m).mul(g.mul(0.5).add(0.75)).mul(smoothstep(0.30, 0.60, h).mul(0.45).add(0.55)); },
+    rough: (p) => pfbm(p, 9, 4).mul(0.12).add(0.84) },
   blockWall: { tile: 2.8, strength: 1.1, cavity: 2.4,
     height: (p) => { const g = p.mul(vec2(6, 8)); const row = floor(g.y); const q = vec2(g.x.add(mod(row, 2).mul(0.5)), g.y); const f = abs(fract(q).sub(0.5)); const e = max(f.x, f.y); const face = smoothstep(0.485, 0.40, e); return face.mul(pfbm(p, 14, 4, 0.55, 2).mul(0.42).add(0.5)).add(0.04); },
     color: (p, h) => { const g = p.mul(vec2(6, 8)); const row = floor(g.y); const id = hash21(mod(vec2(floor(g.x.add(mod(row, 2).mul(0.5))), row), vec2(6, 8)).add(3.7)); const m = pfbm(p, 4, 5, 0.6, 5); return mix(C(.24, .23, .205), C(.47, .455, .41), id.mul(0.45).add(m.mul(0.55))).mul(smoothstep(0.08, 0.5, h).mul(0.68).add(0.32)).mul(mix(vec3(1), C(.6, .7, .45), smoothstep(.55, .78, m).mul(0.55))); },
     rough: (p) => pfbm(p, 8, 4).mul(0.14).add(0.82) },
-  rock: { tile: 5, strength: 1.5, cavity: 2.6,
-    height: (p) => { const q = p.add(vec2(pfbm(p, 3, 4, 0.5, 2), pfbm(p, 3, 4, 0.5, 6)).sub(0.5).mul(0.3)); const a = pworley(q.mul(5), float(5)), b = pworley(q.mul(13), float(13)); return a.y.sub(a.x).mul(0.45).add(b.y.sub(b.x).mul(0.22)).add(ridged(pfbm(p, 8, 5, 0.55)).mul(0.36)); },
-    color: (p, h) => mix(C(.075, .07, .06), C(.31, .28, .225), smoothstep(0.1, 0.8, h)).mul(pfbm(p, 5, 5, 0.6, 7).mul(0.8).add(0.55)).mul(mix(vec3(1), C(.55, .68, .36), smoothstep(.52, .74, pfbm(p, 3, 6, 0.6, 14)).mul(0.7))),
-    rough: () => float(0.92) },
-  ballast: { tile: 1.7, strength: 1.5, cavity: 3,
-    height: (p) => { const a = pworley(p.mul(22), float(22)), b = pworley(p.mul(35).add(0.5), float(35)); return max(float(1).sub(a.x.mul(1.35)).mul(a.z.mul(0.4).add(0.6)), float(0.8).sub(b.x.mul(1.3)).mul(b.z.mul(0.5).add(0.4))); },
-    color: (p, h) => { const id = pworley(p.mul(22), float(22)).z; const tone = mix(C(.17, .15, .13), C(.42, .385, .34), id); return mix(tone, C(.27, .155, .085), smoothstep(.4, .8, pfbm(p, 3, 4, .5, 3)).mul(0.5)).mul(smoothstep(0.05, 0.62, h).mul(0.85).add(0.15)); },
+  // 風化した砂岩: 横に走る層理と、重なり合う割れ肌、鉄分の赤み、地衣類の斑
+  rock: { tile: 3.2, strength: 0.80, cavity: 1.9, size: 2,
+    height: (p) => { const w = vec2(pfbm(p, 5, 5, 0.55, 2), pfbm(p, 5, 5, 0.55, 6)).sub(0.5), q = p.add(w.mul(0.07)); const A = pfacet(q.mul(vec2(7, 13)), vec2(7, 13)), B = pfacet(q.add(w.mul(0.03)).mul(vec2(19, 31)), vec2(19, 31)), D = pfacet(q.mul(vec2(47, 71)), vec2(47, 71)), bed = pridge(p.add(w.mul(vec2(0.10, 0.045))), [2, 21], 3, 0.5, 11); return A.mul(0.44).add(B.mul(0.26)).add(D.mul(0.12)).add(bed.mul(0.08)).add(pfbm(p, 40, 4, 0.55, 5).mul(0.13)).add(pfbm(q, 4, 4, 0.5, 9).mul(0.14)); },
+    color: (p, h) => { const m = pfbm(p, 3, 6, 0.58, 7), f = pfbm(p, 36, 5, 0.62, 5), w = vec2(pfbm(p, 24, 4, 0.6), pfbm(p, 24, 4, 0.6, 4)).sub(0.5), iron = smoothstep(0.52, 0.74, pfbm(p.add(w.mul(0.05)), 5, 6, 0.62, 21)), li = pworley(p.add(w.mul(0.075)).mul(23), float(23)), lichen = smoothstep(0.42, 0.22, li.x).mul(step(0.72, li.z)).mul(smoothstep(0.44, 0.60, m)).mul(smoothstep(0.35, 0.6, f));
+      let c = mix(C(.122, .114, .098), C(.318, .294, .248), smoothstep(0.28, 0.70, h).mul(0.60).add(m.mul(0.40))); c = mix(c, C(.285, .190, .105), iron.mul(0.42)); c = c.mul(f.mul(0.55).add(0.73)); return mix(c, C(.39, .395, .335), lichen.mul(0.55)); },
+    rough: (p, h) => float(0.95).sub(h.mul(0.12)) },
+  ballast: { tile: 1.7, strength: 1.15, cavity: 2.2, size: 2, // 角の立った砕石。石ごとに高さと向きが違い、すき間に小石が詰まる
+    height: (p) => { const [a, b, e] = gravel(p); return max(smoothstep(0.0, 0.34, a.y.sub(a.x)).mul(a.z.mul(0.42).add(0.36)).add(e.mul(0.26)), smoothstep(0.0, 0.30, b.y.sub(b.x)).mul(b.z.mul(0.30).add(0.16)).add(e.mul(0.10))); },
+    color: (p, h) => { const [a, b, e] = gravel(p), id = fract(a.z.mul(5.7).add(b.z.mul(step(h, 0.42)).mul(3.1))), tone = mix(mix(C(.150, .143, .134), C(.330, .318, .296), id), C(.300, .235, .175), step(0.80, fract(id.mul(9.3))).mul(0.7)); return mix(tone, C(.215, .135, .082), smoothstep(.45, .8, pfbm(p, 3, 4, .5, 3)).mul(0.42)).mul(smoothstep(0.08, 0.50, h).mul(0.80).add(0.20)).mul(e.mul(0.4).add(0.82)); },
     rough: () => float(0.94) },
-  sand: { tile: 4, strength: 0.5,
-    height: (p) => { const w = pfbm(p, 4, 4, 0.5, 3); const rip = sin(p.y.mul(6.28318 * 22).add(w.mul(16))).mul(0.5).add(0.5); return rip.mul(0.16).mul(smoothstep(.35, .65, w)).add(pfbm(p, 6, 4).mul(0.42)).add(pnoise(p.mul(256), float(256)).mul(0.22)); },
-    color: (p, h) => { const g = pnoise(p.mul(420), float(420)); return mix(C(.21, .185, .15), C(.36, .325, .265), pfbm(p, 4, 6, 0.55, 5)).mul(g.mul(0.35).add(0.82)).mul(step(0.985, pworley(p.mul(60), float(60)).z).mul(0.8).add(1)); },
+  sand: { tile: 3.4, strength: 0.55, size: 2,
+    height: (p) => { const w = pfbm(p, 4, 4, 0.5, 3), rip = sin(p.y.mul(6.28318 * 26).add(w.mul(18))).mul(0.5).add(0.5), g = pworley(p.mul(300), float(300)); return pow(rip, 1.6).mul(0.13).mul(smoothstep(.40, .62, w)).add(pfbm(p, 7, 6, 0.6).mul(0.50)).add(g.x.oneMinus().mul(g.z).mul(0.16)); },
+    color: (p, h) => { const g = pworley(p.mul(300), float(300)), k = pworley(p.mul(70).add(0.3), float(70)), m = pfbm(p, 4, 6, 0.6, 5); const c = mix(C(.200, .172, .134), C(.330, .295, .238), m.mul(0.65).add(h.mul(0.35))).mul(g.z.mul(0.34).add(0.83)).mul(mix(float(1), float(0.55), step(0.93, fract(g.z.mul(17.3))))); return mix(c, mix(C(.60, .57, .50), C(.10, .09, .075), step(0.55, fract(k.z.mul(31)))), smoothstep(0.16, 0.08, k.x).mul(step(0.965, k.z))); },
     rough: () => float(0.95) },
-  soil: { tile: 3, strength: 1, cavity: 2,
-    height: (p) => pfbm(p, 9, 6, 0.6).mul(0.8).add(pnoise(p.mul(130), float(130)).mul(0.2)),
-    color: (p, h) => { const g = pfbm(p, 4, 6, 0.6, 5); const blade = pnoise(vec2(p.x.mul(180), p.y.mul(40)), float(180)).mul(0.6).add(0.6); return mix(C(.135, .10, .062), mix(C(.064, .095, .030), C(.158, .178, .068), pfbm(p, 7, 4, .5, 9)).mul(blade), smoothstep(.36, .54, g)); },
-    rough: () => float(0.96) },
+  // 草地: 向きの違う細い葉を幾層も重ね、すき間に土をのぞかせる。方向は整数比にして継ぎ目をなくす
+  soil: { tile: 1.9, strength: 0.6, cavity: 2.2, size: 2,
+    height: (p) => { const w = vec2(pfbm(p, 9, 3, 0.5, 3), pfbm(p, 9, 3, 0.5, 8)).sub(0.5).mul(0.05), q = p.add(w); let h = float(0); [[1, 3], [3, -1], [2, -3], [3, 2], [1, -2]].forEach(([a, b], i) => { const l = Math.hypot(a, b), u = q.x.mul(a).add(q.y.mul(b)).mul(Math.round(34 / l)), v = q.x.mul(-b).add(q.y.mul(a)).mul(Math.round(300 / l)); const n = pnoise(vec2(u, v), vec2(4096, 4096)); h = max(h, smoothstep(0.42, 0.95, n).mul(0.62 + i * 0.075)); }); return h.mul(0.72).add(pfbm(p, 14, 4, 0.55, 2).mul(0.28)); },
+    color: (p, h) => { const m = pfbm(p, 3, 6, 0.6, 5), t = pfbm(p, 17, 4, 0.6, 9); const leaf = mix(C(.040, .058, .020), mix(C(.078, .108, .036), C(.128, .134, .056), t), smoothstep(0.12, 0.75, h)); return mix(mix(C(.085, .070, .050), C(.150, .126, .090), h), leaf, smoothstep(0.24, 0.40, m.add(h.mul(0.22)))).mul(t.mul(0.4).add(0.8)); },
+    rough: () => float(0.93) },
   stucco: { tile: 2, strength: 0.45,
     height: (p) => pfbm(p, 40, 4, 0.6).mul(0.7).add(pworley(p.mul(60), float(60)).x.mul(0.3)),
     color: (p, h) => { const streak = pnoise(vec2(p.x.mul(48), p.y.mul(2)), float(48)); return vec3(0.82).mul(pfbm(p, 3, 5, .5, 2).mul(0.16).add(0.88)).mul(streak.mul(-0.12).add(1.04)); },
@@ -123,14 +134,8 @@ export class MaterialLibrary {
     const layered = uniform(['asphalt', 'sand', 'concrete', 'soil', 'rock'].includes(name) ? 1 : 0);
     const { coord, T, B, n } = MaterialLibrary.boxMap();
     const k = uniform(1 / (s.tile * scale)), uv0 = coord.mul(k);
-    const samp = (tex) => {
-      if (!antiTile) return tex.sample(uv0);
-      // 回転・拡大率の違う 2 層を低周波マスクで混ぜ、反復を隠す
-      const c = Math.cos(0.9), si = Math.sin(0.9);
-      const uv1 = vec2(uv0.x.mul(c).sub(uv0.y.mul(si)), uv0.x.mul(si).add(uv0.y.mul(c))).mul(0.73).add(0.37);
-      const w = smoothstep(0.38, 0.62, vnoise(coord.mul(0.37)));
-      return mix(tex.sample(uv0), tex.sample(uv1), w.mul(layered));
-    };
+    // 回転・拡大率の違う 2 つの貼り方を低周波の模様で切り替え、反復を隠す
+    const pick = antiTile ? pickLayer(coord, k, smoothstep(0.38, 0.62, vnoise(coord.mul(0.37))).mul(layered), [Math.cos(0.9), Math.sin(0.9), 0.73, 0.37]) : null, samp = (tex) => (pick ? pick(tex) : tex.sample(uv0).bias(U.mipBias));
     const col = samp(texture(s.color)).toVar(), sur = samp(texture(s.surface)).toVar();
     let albedo = col.rgb.mul(col.rgb);
     const mac = vnoise(coord.mul(0.11)).mul(0.6).add(vnoise(coord.mul(0.53)).mul(0.4));
@@ -139,6 +144,10 @@ export class MaterialLibrary {
     if (o.vertexTint) albedo = albedo.mul(attribute('color', 'vec3'));
     let r = sur.b.mul(rough);
     if (o.rust) { const z = smoothstep(rust.oneMinus(), float(1.05).sub(rust.mul(0.8)), col.a.mul(0.6).add(vnoise(coord.mul(2.3)).mul(0.5))); albedo = mix(albedo, C(.17, .072, .028).mul(col.a.add(0.55)), z); r = mix(r, float(0.94), z); }
+    // 地面に接する所: 雨の跳ねた土と湿り、日の当たらない側には苔
+    const flank = smoothstep(0.75, 0.35, abs(n.y)), gy = groundAt(positionWorld.xz.add(n.xz.mul(0.42))).x, up = positionWorld.y.sub(gy), nz = vnoise(coord.mul(vec2(2.1, 1.3))).mul(0.6).add(vnoise(coord.mul(9)).mul(0.4)).toVar();
+    const splash = smoothstep(0.62, 0.0, up.sub(nz.mul(0.42)).add(0.10)).mul(smoothstep(-1.2, -0.3, up)).mul(flank).mul(uniform(o.grime ?? 0.8)).toVar(), moss = splash.mul(smoothstep(0.35, 0.7, nz)).mul(smoothstep(0.3, -0.5, dot(n, U.sunDir)).mul(0.6).add(0.4));
+    albedo = mix(albedo, albedo.mul(C(.50, .44, .35)).add(C(.010, .008, .005)), splash.mul(0.85)); albedo = mix(albedo, C(.060, .078, .030).mul(col.a.add(0.5)), moss.mul(0.55)); r = mix(r, float(0.93), splash);
     if (o.wetNode) { const w = o.wetNode; albedo = albedo.mul(mix(float(1), float(0.48), w)); r = mix(r, float(0.16), w); }
     m.colorNode = albedo; m.roughnessNode = r; m.metalnessNode = uniform(o.metal ?? 0); m.aoNode = sur.a;
     const nt = sur.rg.mul(2).sub(1).mul(normal);
@@ -155,7 +164,7 @@ export class MaterialLibrary {
     const s = this.set(name), P = o.clearcoat ? MeshPhysicalNodeMaterial : MeshStandardNodeMaterial, m = new P();
     const { repeat = [1, 1], tint = 0xffffff, rough = 1, normal = 1 } = o;
     const p = uv().mul(vec2(...repeat));
-    const col = texture(s.color, p), sur = texture(s.surface, p);
+    const col = texture(s.color, p).bias(U.mipBias), sur = texture(s.surface, p).bias(U.mipBias);
     let albedo = col.rgb.mul(col.rgb).mul(tint?.isNode ? tint : colorNode(new Color(tint)));
     if (o.vertexTint) albedo = albedo.mul(attribute('color', 'vec3'));
     let r = sur.b.mul(rough), metal = float(o.metal ?? 0);
